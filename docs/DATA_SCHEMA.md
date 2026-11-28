@@ -20,6 +20,7 @@ Units used throughout:
 | `bonds` | yes | List of bonds, see below. |
 | `risk` | yes | The covariance, see below. |
 | `macro` | no | The macro factors, see below. |
+| `portfolios` | no | Extra portfolios to switch between, see below. |
 
 ## `countries`
 
@@ -98,6 +99,24 @@ The covariance between two buckets is loading × loading × country covariance, 
 - `factors` names the factors and says what a 1 standard deviation move is. The order must match each bond's `macro` list.
 - Without `macro.factors` and without any bond `macro` list, the Macro tab is empty and no macro limit applies.
 - If `macro.factors` is missing but bonds carry `macro` lists of length 7, the built-in seven factors are assumed.
+
+## `portfolios`
+
+The bonds' `portfolioWeight` is always the first portfolio, managed against the index. Add others here:
+
+```json
+"portfolios": [
+  { "id": "ar", "name": "EM Absolute Return", "type": "long",  "weights": { "XS1234567890": 2.5 } },
+  { "id": "ls", "name": "EM Credit L/S",     "type": "hedge", "weights": { "XS1234567890": 3.0, "XS0987654321": -1.5 } }
+]
+```
+
+| Field | Meaning |
+|---|---|
+| `type` | `index` (against the index), `long` (absolute return, long only) or `hedge` (absolute return, long and short). |
+| `weights` | Bond `id` (or `name`) to weight in % of NAV. Negative means short, allowed only for `hedge`. Bonds not listed are not held. |
+
+Without `portfolios`, two demo portfolios are generated from the universe so the switcher has something to show.
 
 ## Checking a file
 

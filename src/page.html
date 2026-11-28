@@ -207,6 +207,7 @@ button.trow:hover{background:var(--sunk)}
 .lcap b{color:var(--ink)}.lcap span:nth-child(2){text-align:center}.lcap span:last-child{text-align:right}
 .mt tr.lbind td{font-weight:600}
 .mt tr.tot td{border-top:2px solid var(--line);font-weight:600}
+#ports button{font-size:13.5px}
 .totals{font-size:13px;color:var(--ink2);margin:2px 0 8px;max-width:76ch}
 .q{display:inline-block;font-size:11px;font-weight:600;padding:0 5px;border-radius:4px;background:var(--sunk);color:var(--ink2);margin-left:4px}
 .q.lk{background:var(--warn-bg);color:var(--warn)}
@@ -277,6 +278,7 @@ dialog::backdrop{background:rgba(8,14,20,.55)}
   <header class="top">
     <h1>EM Bond Optimizer</h1>
     <span class="badge" id="badge">Mock-up on synthetic data</span>
+    <div class="seg" id="ports" role="group" aria-label="Portfolio" style="flex-basis:100%;margin-top:6px"></div>
     <p class="sub" id="sub"></p>
     <p class="sub"><label class="link" for="datafile" style="cursor:pointer" data-tip="Load a data file in the format of docs/DATA_SCHEMA.md. The page reloads and runs on that data instead of the mock universe.">Load a data file</label><input id="datafile" type="file" accept=".json,application/json" hidden>
       <button class="link" id="datamock" hidden style="margin-left:12px" data-tip="Drop the loaded file and go back to the mock universe.">Back to mock data</button></p>
@@ -297,17 +299,18 @@ dialog::backdrop{background:rgba(8,14,20,.55)}
     <div class="nums">
       <div class="nf" data-tip="Portfolio size in billions of dollars. It turns % of NAV into trade amounts and drives the dollar minimum trade size."><label for="n-nav">Size, $ bn</label><input id="n-nav" type="number" min="0.05" step="0.5" inputmode="decimal"></div>
       <div class="nf" data-tip="The rate cash earns, in the expected case and in the bull and bear cases alike. Holding cash therefore costs the index's return minus SOFR."><label for="n-sofr">Cash rate (SOFR), %</label><input id="n-sofr" type="number" min="0" max="15" step="0.05" inputmode="decimal"></div>
+      <div class="nf" id="nf-fund" hidden data-tip="Hedge fund financing: a long position is funded at SOFR plus this spread, a short position earns SOFR minus it, and unused capital earns SOFR. So every position costs this spread a year on its size."><label for="n-fund">Funding spread, bp</label><input id="n-fund" type="number" min="0" max="1000" step="5" inputmode="decimal"></div>
     </div>
 
     <div class="sect">Risk, positions and scenarios</div>
-    <div class="opt"><span class="lbl">Active position limits in</span>
+    <div class="opt"><span class="lbl" id="basis-l">Active position limits in</span>
       <div class="seg" id="basis" role="group" aria-label="Active position limit basis">
         <button data-b="mv" aria-pressed="true" data-tip="Country, region, quality and sector limits cap the active market value weight against the index.">Market value %</button>
         <button data-b="ct" aria-pressed="false" data-tip="The same limits cap active CTDTS instead, as a share of the index's total DTS. A 3% limit lets a high-DTS country carry less market value than a low-DTS one.">CTDTS</button>
       </div></div>
     <p class="hint" id="basis-hint"></p>
     <div class="sliders" id="sliders"></div>
-    <div class="opt"><label class="ck" data-tip="Hold tracking error at today's level: the limit becomes the current portfolio's tracking error, which the optimizer normally uses in full. The slider is switched off."><input type="checkbox" id="k-te">Keep tracking error unchanged</label>
+    <div class="opt"><label class="ck" data-tip="Hold tracking error at today's level: the limit becomes the current portfolio's tracking error, which the optimizer normally uses in full. The slider is switched off."><input type="checkbox" id="k-te"><span id="k-te-l">Keep tracking error unchanged</span></label>
       <label class="ck" data-tip="Hold beta at today's level: the proposal's beta stays within 0.005 of the current portfolio's. The two beta sliders are switched off."><input type="checkbox" id="k-beta">Keep beta unchanged</label></div>
     <div class="opt"><span class="lbl" id="cm-lab"></span>
       <div class="seg" id="cmode" role="group" aria-label="Where the standard spread move applies">
@@ -406,9 +409,22 @@ function $0(id){return document.getElementById(id);}
 function bootU(){var keep=[CTRY,REG,MACM,MACN];
   if(DATA){try{return universeFromData(DATA);}catch(e){DERR=e.message;DATA=null;CTRY=keep[0];REG=keep[1];MACM=keep[2];MACN=keep[3];try{sessionStorage.removeItem(DKEY);}catch(e2){}}}
   return buildUniverse(7);}
-var U=bootU(),P=null,LOCK={},R=null,G=null,GD=false,BW=null,CTX=null,M0=null,FR={key:'',pts:[],done:false};
+var BASE=bootU(),PORTS;try{PORTS=filePorts(BASE,DATA);}catch(e){DERR=DERR||e.message;PORTS=demoPorts(BASE);}
+/* what the page shows for each portfolio: the same buckets and bonds with that portfolio's holdings. An absolute-return
+   portfolio is measured against cash, so its "index" weights are zero; the hedge fund's holdings are signed (short < 0). */
+function dispU(spec){var kind=spec.kind,n0=BASE.n,bw=spec.w0b;
+  var bonds=BASE.bonds.map(function(d,q){return Object.assign({},d,{wi:d.wb},kind==='index'?(bw?{w0:Math.max(0,bw[q])}:{}):{wb:0,w0:kind==='long'?Math.max(0,bw[q]):bw[q]});});
+  var w0=new Float64Array(n0);bonds.forEach(function(d){w0[d.b]+=d.w0;});
+  return Object.assign({},BASE,{kind:kind,name:spec.name,id:spec.id,bonds:bonds,w0:w0},kind==='index'?{}:{wb:new Float64Array(n0),wIdx:BASE.wb});}
+var DUS={},SPEC={};PORTS.forEach(function(s){DUS[s.id]=dispU(s);SPEC[s.id]=s;});
+var U=DUS[PORTS[0].id],P=null,LOCK={},R=null,G=null,GD=false,BW=null,CTX=null,M0=null,FR={key:'',pts:[],done:false};
 var measure='mv',tlevel='country',plevel='country',tab='trades',sortKey='flow',sortDir=-1,filter='',PATH=null,cview='bond',showAll=false,DES={},DESC={},FROZ={},slevel='country',macF=0;
 var n=U.n,B=U.B,BD=U.bonds,muB=U.benchRet,$=function(id){return document.getElementById(id);};
+var WD={index:{alpha:'Exp. alpha',alphaL:'Expected alpha, net',alphaT:'Expected return over the index, after trading costs, with cash earning SOFR.',te:'Track. error',teL:'Tracking error',teT:'Expected volatility of the return difference against the index.',ir:'Information ratio',bull:'Bull-case alpha',bear:'Bear-case alpha',act:'Active',vs:'vs index',lim:'Limits vs index',ret:'alpha'},
+  long:{alpha:'Over SOFR',alphaL:'Expected return over SOFR, net',alphaT:'Expected return over cash (SOFR), after trading costs. There is no index: the portfolio is measured against cash.',te:'Volatility',teL:'Volatility',teT:'Expected volatility of the portfolio\'s return over the year.',ir:'Sharpe ratio',bull:'Bull-case return',bear:'Bear-case return',act:'Position',vs:'vs cash',lim:'Limits',ret:'return over SOFR'}};
+WD.hedge=Object.assign({},WD.long,{alphaT:'Expected return over cash (SOFR), after trading costs and funding: longs pay SOFR + the funding spread, shorts earn SOFR minus it.',act:'Net position'});
+function Wd(k){return WD[U.kind][k];}
+function ABS(){return U.kind!=='index';}
 function esc(s){return String(s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
 function f(v,d){return v.toFixed(d==null?2:d);}
 function sg(v,d){var t=Math.abs(v).toFixed(d==null?2:d);if(+t===0)return t;return (v>0?'+':'−')+t;}
@@ -424,7 +440,11 @@ function usd(pct){return pct/100*P.nav;}                                   // % 
 function mio(v){var a=Math.abs(v);return (a>=100?num(a):a>=10?f(a,0):f(a,1));}
 function money(pct){var v=usd(pct);return (v>0?'+':v<0?'−':'')+'$'+mio(v)+' mio';}
 var SECN=['Sovereign','Quasi-sovereign','Corporate'],SECS=['Sov','Quasi','Corp'];
-$('sub').textContent=CTRY.length+' countries, '+n+' buckets, '+BD.length+' bonds. Everything is measured against the index.';
+var PDESC={index:'Long only, managed against the index: alpha, tracking error and active positions are measured against it.',
+  long:'Long only, absolute return: no index. Return is measured over cash (SOFR) and risk is total volatility.',
+  hedge:'Long and short, absolute return: gross leverage at most 100% of NAV. Longs pay SOFR + the funding spread, shorts earn SOFR minus it.'};
+function subText(){$('sub').textContent=U.name+'. '+PDESC[U.kind]+' '+CTRY.length+' countries, '+n+' buckets, '+BD.length+' bonds.';}
+subText();
 function bucketsOf(c){var a=[];for(var i=0;i<n;i++)if(B[i].c===c)a.push(i);return a;}
 function lockWord(v){return v===1?'held':v===2?'excluded':'';}
 function caseName(x){return x.c<0?'none':CTRY[x.c][0]+(x.up?' rally':' sell-off');}
@@ -489,29 +509,72 @@ var SL=[
  {k:'bear',label:'Bear alpha',min:-300,max:0,step:5,fmt:function(v){return '≥ '+sg(v,0)+' bp';},tip:'Floor on alpha if every name lands in its bear case at once. It stops the portfolio carrying so much risk that a sell-off costs too much against the index.'},
  {k:'name',label:'Single name',min:10,max:300,step:5,fmt:function(v){return '≤ '+v+' bp';},tip:'Most alpha that may be lost if one country alone lands in its bull or bear case. An underweight loses in the rally, an overweight in the sell-off.'},
  {k:'cost',label:'Trading cost',min:0,max:100,step:5,fmt:function(v){return v+' bp';},tip:'Bid-ask cost of trading a BB sovereign. It is scaled up for lower quality and for quasi-sovereign and corporate bonds.'}
-],SLM={};SL.forEach(function(s){SLM[s.k]=s;});
+],SLM={},SL0=SL;
+function lt(v){return '≤ '+v+'%';}
+var SLX={long:{te:{label:'Volatility',min:100,max:1500,step:10,tip:'Cap on the expected volatility of the portfolio\'s return over the year. There is no index: risk is total risk.'},
+   betaMin:{min:0,max:1,tip:'Lowest allowed beta to the index: how much of the market\'s spread moves the portfolio takes on.'},betaMax:{min:0.6,max:1.6,tip:'Highest allowed beta to the index.'},
+   country:{label:'Country max',min:1,max:25,step:0.5,fmt:lt,tip:'Largest holding in any one country, in the basis chosen above.'},region:{label:'Region max',min:5,max:100,step:1,fmt:lt,tip:'Largest holding in any one region.'},
+   quality:{label:'Rating max',min:5,max:100,step:1,fmt:lt,tip:'Largest holding in any one rating bucket (IG, BB, B, CCC).'},sector:{label:'Type max',min:10,max:100,step:1,fmt:lt,tip:'Largest holding in sovereigns, quasi-sovereigns or corporates.'},
+   cashMin:{min:0,max:5},cashMax:{min:2,max:30,step:1},
+   bull:{label:'Bull return',min:-2000,max:500,step:10,tip:'Floor on the return over SOFR if every name lands in its bull case at once.'},
+   bear:{label:'Bear return',min:-2000,max:0,step:10,tip:'Floor on the return over SOFR if every name lands in its bear case at once: the cap on loss in a broad sell-off.'},
+   name:{min:25,max:600,step:5,tip:'Most return that may be lost if one country alone lands in its bear case (or, for a short position, its bull case).'}},
+ hedge:{te:{label:'Volatility',min:50,max:1000,step:10,tip:'Cap on the expected volatility of the fund\'s return over the year, longs and shorts together.'},
+   betaMin:{min:-1.5,max:0.5,tip:'Lowest allowed beta to the index. Below zero the fund gains when the market sells off.'},betaMax:{min:-0.5,max:1.5,tip:'Highest allowed beta to the index.'},
+   country:{label:'Country net',min:1,max:20,step:0.5,fmt:pm,tip:'Largest net long or net short position in any one country, longs minus shorts.'},region:{label:'Region net',min:2,max:60,step:1,fmt:pm,tip:'Largest net position in any one region.'},
+   quality:{label:'Rating net',min:2,max:80,step:1,fmt:pm,tip:'Largest net position in any one rating bucket.'},sector:{label:'Type net',min:5,max:100,step:1,fmt:pm,tip:'Largest net position in sovereigns, quasi-sovereigns or corporates.'},
+   bull:{label:'Bull return',min:-2000,max:500,step:10,tip:'Floor on the return over SOFR if every name lands in its bull case at once: what the shorts may cost in a rally.'},
+   bear:{label:'Bear return',min:-2000,max:0,step:10,tip:'Floor on the return over SOFR if every name lands in its bear case at once: what the longs may cost in a sell-off.'},
+   name:{min:25,max:600,step:5,tip:'Most return that may be lost if one country alone lands in its bull case (hurting shorts) or its bear case (hurting longs).'}}};
+function sp(v){return sg(v,0)+'%';}
+var SLH=[{k:'gross',label:'Gross leverage',min:20,max:100,step:5,fmt:lt,tip:'Longs plus shorts, as % of NAV. It may not exceed 100%.'},
+ {k:'cgross',label:'Country gross',min:2,max:50,step:1,fmt:lt,tip:'Largest gross position in any one country: its longs plus its shorts. It stops large offsetting long and short pairs inside one country.'},
+ {k:'netMin',label:'Net exposure min',min:-100,max:50,step:5,fmt:sp,tip:'Lowest allowed net exposure: longs minus shorts, % of NAV.'},
+ {k:'netMax',label:'Net exposure max',min:-50,max:100,step:5,fmt:sp,tip:'Highest allowed net exposure: longs minus shorts, % of NAV.'}];
+function slList(kind){var o=[],x=SLX[kind]||{};SL0.forEach(function(s){if(kind==='hedge'&&(s.k==='cashMin'||s.k==='cashMax'))return;o.push(Object.assign({},s,x[s.k]||{}));if(kind==='hedge'&&s.k==='turnover')SLH.forEach(function(h){o.push(Object.assign({},h));});});return o;}
+function setSL(kind){SL=slList(kind);SLM={};SL.forEach(function(s){SLM[s.k]=s;});}
+setSL('index');
 /* one "notch" of loosening per limit: d = change to the slider, u = units the price is quoted in */
 var STEP={te:{d:10,u:1,s:' bp'},turnover:{d:2,u:1,s:'%'},betaMax:{d:0.02,u:0.01,s:''},betaMin:{d:-0.02,u:0.01,s:''},
  country:{d:0.5,u:1,s:'%'},region:{d:1,u:1,s:'%'},quality:{d:1,u:1,s:'%'},sector:{d:1,u:1,s:'%'},
- cashMin:{d:-0.5,u:1,s:'%'},cashMax:{d:0.5,u:1,s:'%'},bull:{d:-10,u:1,s:' bp'},bear:{d:-10,u:1,s:' bp'},name:{d:10,u:1,s:' bp'}};
+ cashMin:{d:-0.5,u:1,s:'%'},cashMax:{d:0.5,u:1,s:'%'},bull:{d:-10,u:1,s:' bp'},bear:{d:-10,u:1,s:' bp'},name:{d:10,u:1,s:' bp'}},STEP0=STEP;
+var STEPX={long:{te:{d:25,u:1,s:' bp'},country:{d:1,u:1,s:'%'},region:{d:5,u:1,s:'%'},quality:{d:5,u:1,s:'%'},sector:{d:5,u:1,s:'%'},bull:{d:-25,u:1,s:' bp'},bear:{d:-25,u:1,s:' bp'},name:{d:25,u:1,s:' bp'},cashMax:{d:1,u:1,s:'%'}},
+  hedge:{te:{d:25,u:1,s:' bp'},country:{d:1,u:1,s:'%'},region:{d:2,u:1,s:'%'},quality:{d:5,u:1,s:'%'},sector:{d:5,u:1,s:'%'},bull:{d:-25,u:1,s:' bp'},bear:{d:-25,u:1,s:' bp'},name:{d:25,u:1,s:' bp'},
+   gross:{d:5,u:1,s:'%'},cgross:{d:2,u:1,s:'%'},netMin:{d:-5,u:1,s:'%'},netMax:{d:5,u:1,s:'%'},betaMin:{d:-0.05,u:0.01,s:''},betaMax:{d:0.05,u:0.01,s:''}}};
 var PRE={
  Cautious:{te:50,betaMin:0.97,betaMax:1.05,country:2,region:4,quality:5,sector:6,cashMin:0.5,cashMax:5,turnover:8,bull:-30,bear:-30,name:30,cost:30},
  Balanced:{te:100,betaMin:0.95,betaMax:1.10,country:3,region:6,quality:8,sector:10,cashMin:0.5,cashMax:5,turnover:20,bull:-50,bear:-50,name:50,cost:30},
  Bold:{te:200,betaMin:0.9,betaMax:1.2,country:5,region:10,quality:14,sector:15,cashMin:0.5,cashMax:5,turnover:35,bull:-100,bear:-100,name:100,cost:30}
-},PTIP={Cautious:'A tight set of limits: low tracking error, small active positions, little turnover.',Balanced:'The starting set of limits.',Bold:'A loose set of limits: more tracking error, larger active positions, more turnover.'};
+},PRE0=PRE,PREK={index:PRE0,
+ long:{Cautious:{te:400,betaMin:0.6,betaMax:1.0,country:6,region:35,quality:50,sector:80,cashMin:1,cashMax:15,turnover:10,bull:-500,bear:-500,name:100,cost:30},
+   Balanced:{te:600,betaMin:0.6,betaMax:1.2,country:10,region:45,quality:60,sector:85,cashMin:0.5,cashMax:10,turnover:20,bull:-500,bear:-700,name:150,cost:30},
+   Bold:{te:900,betaMin:0.5,betaMax:1.5,country:15,region:60,quality:80,sector:95,cashMin:0,cashMax:10,turnover:35,bull:-1000,bear:-1200,name:250,cost:30}},
+ hedge:{Cautious:{te:250,cgross:8,gross:60,netMin:-10,netMax:30,betaMin:-0.2,betaMax:0.3,country:4,region:12,quality:20,sector:30,turnover:20,bull:-400,bear:-300,name:80,cost:30},
+   Balanced:{te:450,cgross:12,gross:100,netMin:-20,netMax:60,betaMin:-0.3,betaMax:0.5,country:6,region:20,quality:30,sector:50,turnover:30,bull:-600,bear:-600,name:150,cost:30},
+   Bold:{te:700,cgross:20,gross:100,netMin:-50,netMax:80,betaMin:-0.6,betaMax:0.8,country:10,region:30,quality:45,sector:70,turnover:50,bull:-1000,bear:-1000,name:250,cost:30}}},PTIP={Cautious:'A tight set of limits: low tracking error, small active positions, little turnover.',Balanced:'The starting set of limits.',Bold:'A loose set of limits: more tracking error, larger active positions, more turnover.'};
 var KEEP={te:false,beta:false},SAVE={};
 var DSET=(DATA&&DATA.settings)||{};
 var EXTRA={caseShock:'std',casePct:95,caseSrc:'own',small:{on:false,val:0.25,unit:'mv'},macMin:MACN.map(function(){return -100;}),macMax:MACN.map(function(){return 100;}),basis:'mv',sofr:DSET.sofr==null?DEFAULTS.sofr:DSET.sofr,nav:DSET.navMio==null?DEFAULTS.nav:DSET.navMio,minCT:DEFAULTS.minCT,minUSD:DEFAULTS.minUSD,caseMode:DEFAULTS.caseMode,caseK:DEFAULTS.caseK};
-P=Object.assign({},PRE.Balanced,EXTRA);
+var MACD={index:100,long:1000,hedge:400};
+function freshP(spec){var k=spec.kind,m=MACD[k],e=JSON.parse(JSON.stringify(EXTRA));e.macMin=MACN.map(function(){return -m;});e.macMax=MACN.map(function(){return m;});
+  return Object.assign({},PREK[k].Balanced,e,{port:spec.id,fund:50});}
+P=freshP(SPEC[U.id]);
+function buildSliders(){
 $('sliders').innerHTML=SL.map(function(s){return '<div class="sl" id="sl-'+s.k+'" data-tip="'+esc(s.tip)+'"><label for="in-'+s.k+'"><span>'+s.label+'</span><output id="out-'+s.k+'"></output></label><input type="range" id="in-'+s.k+'" min="'+s.min+'" max="'+s.max+'" step="'+s.step+'"></div>';}).join('');
-$('presets').innerHTML=Object.keys(PRE).map(function(k){return '<button class="chip" data-p="'+k+'" aria-pressed="false" data-tip="'+esc(PTIP[k])+'">'+k+'</button>';}).join('');
+SL.forEach(function(s){$('in-'+s.k).addEventListener('input',function(e){P[s.k]=+e.target.value;syncControls();later(120);});});
+$('presets').innerHTML=Object.keys(PRE).map(function(k){return '<button class="chip" data-p="'+k+'" aria-pressed="false" data-tip="'+esc(PTIP[k])+'">'+k+'</button>';}).join('');}
+buildSliders();
 function press(id,attr,val){Array.prototype.forEach.call($(id).children,function(x){x.setAttribute('aria-pressed',x.dataset[attr]===val);});}
 var NUMS=[['n-nav',function(){return P.nav/1000;},function(v){if(v>0)P.nav=v*1000;}],['n-sofr',function(){return P.sofr;},function(v){if(v>=0&&v<=15)P.sofr=v;}],
   ['n-k',function(){return P.caseShock==='pct'?P.casePct:P.caseK;},function(v){if(P.caseShock==='pct'){if(v>50&&v<100)P.casePct=v;}else if(v>=0.5&&v<=4)P.caseK=v;}],
+  ['n-fund',function(){return P.fund==null?50:P.fund;},function(v){if(v>=0&&v<=1000)P.fund=v;}],
   ['sm-val',function(){return P.small.val;},function(v){if(v>=0)P.small.val=v;}],['n-minct',function(){return P.minCT;},function(v){if(v>=0)P.minCT=v;}],['n-minusd',function(){return P.minUSD;},function(v){if(v>=0)P.minUSD=v;}]];
 $('maclims').innerHTML='<div class="mrow hd"><span>Factor, +1 std</span><span>Min, bp</span><span>Max, bp</span></div>'+MACN.map(function(nm,j){return '<div class="mrow" data-tip="Lowest and highest alpha allowed if '+esc(nm)+' rises by 1 standard deviation. A negative number is a loss."><span>'+nm+'</span><input id="mmin-'+j+'" type="number" step="5" inputmode="decimal" aria-label="'+esc(nm)+' minimum"><input id="mmax-'+j+'" type="number" step="5" inputmode="decimal" aria-label="'+esc(nm)+' maximum"></div>';}).join('');
 /* keep tracking error or beta unchanged: the limit is pinned to the current portfolio's value */
-function applyKeep(){var c=cases(U,P);c.sofr=P.sofr;var m=metrics(U,U.w0,c);
+/* metrics as the page shows them: for the hedge fund every position also pays the funding spread on its size */
+function metricsP(Ux,w,ctx){var m=metrics(Ux,w,ctx);if(Ux.kind==='hedge'){var g=0,nt=0;for(var i=0;i<w.length;i++){g+=Math.abs(w[i]);nt+=w[i];}
+  var fc=(P.fund||0)/100*g;m.alpha-=fc;m.bull-=fc;m.bear-=fc;m.gross=g;m.netx=nt;m.cash=100-g;m.fund=fc;}return m;}
+function applyKeep(){var c=cases(U,P);c.sofr=P.sofr;var m=metricsP(U,U.w0,c);
   if(KEEP.te)P.te=Math.round(m.te*10)/10;
   if(KEEP.beta){P.betaMin=Math.round((m.beta-0.005)*1000)/1000;P.betaMax=Math.round((m.beta+0.005)*1000)/1000;}}
 function betaTxt(){return KEEP.beta?'keep '+f((P.betaMin+P.betaMax)/2):f(P.betaMin)+'\u2013'+f(P.betaMax);}
@@ -524,14 +587,14 @@ function syncControls(){SL.forEach(function(s){$('in-'+s.k).value=P[s.k];$('out-
   var nk=$('n-k'),pc=P.caseShock==='pct';nk.previousElementSibling.textContent=pc?'Percentile of the widening':'Move size, std';nk.min=pc?51:0.5;nk.max=pc?99.9:4;nk.step=pc?1:0.5;
   $('sm-lab').textContent='Sell below, '+(P.small.unit==='mv'?'% of NAV':'CTDTS');
   NUMS.forEach(function(x){if(document.activeElement!==$(x[0]))$(x[0]).value=x[1]();});
-  $('basis-hint').textContent=P.basis==='mv'?'Country, region, quality and type limits cap active market value against the index.':
+  $('nf-fund').hidden=U.kind!=='hedge';
+  $('basis-hint').textContent=ABS()?(P.basis==='mv'?'Country, region, rating and type limits cap '+(U.kind==='hedge'?'net ':'')+'market value, % of NAV.':'Limits cap '+(U.kind==='hedge'?'net ':'')+'CTDTS as a share of index DTS ('+num(U.benchDts*100)+'), the scale of a typical EM bond book.'):P.basis==='mv'?'Country, region, quality and type limits cap active market value against the index.':
     'Limits cap active CTDTS as a share of index DTS ('+num(U.benchDts*100)+'). Country ±'+P.country+'% is ±'+f(P.country*U.benchDts,0)+' CTDTS.';}
 var timer=null;
 function later(ms){clearTimeout(timer);timer=setTimeout(run,ms);}
-SL.forEach(function(s){$('in-'+s.k).addEventListener('input',function(e){P[s.k]=+e.target.value;syncControls();later(120);});});
 NUMS.forEach(function(x){$(x[0]).addEventListener('input',function(e){var v=parseFloat(e.target.value);if(isFinite(v)){x[2](v);$('cm-lab').textContent='Use a '+shLbl()+' spread move for bull and bear';later(450);}});
   $(x[0]).addEventListener('blur',function(){syncControls();});});
-$('presets').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;var keep={};Object.keys(EXTRA).forEach(function(k){keep[k]=P[k];});P=Object.assign({},PRE[b.dataset.p],keep);
+$('presets').addEventListener('click',function(e){var b=e.target.closest('button');if(!b)return;var keep={};Object.keys(EXTRA).concat(['port','fund']).forEach(function(k){keep[k]=P[k];});P=Object.assign({},PRE[b.dataset.p],keep);
   SAVE={te:P.te,betaMin:P.betaMin,betaMax:P.betaMax};applyKeep();syncControls();run();});
 function setKeep(k,on){if(on){if(k==='te')SAVE.te=P.te;else{SAVE.betaMin=P.betaMin;SAVE.betaMax=P.betaMax;}KEEP[k]=true;applyKeep();}
   else{KEEP[k]=false;if(k==='te'){if(SAVE.te!=null)P.te=SAVE.te;}else if(SAVE.betaMin!=null){P.betaMin=SAVE.betaMin;P.betaMax=SAVE.betaMax;}}
@@ -581,18 +644,29 @@ var worker=null,wready=false,session=null,reqId=0,reqKey='',inflight=false,queue
 function minOn(){return P.minCT>0||P.minUSD>0;}
 function rule(){return {minCT:P.minCT,minUSD:P.minUSD,nav:P.nav,frozen:FROZ};}
 function kept(k){return (k==='te'&&KEEP.te)||((k==='betaMin'||k==='betaMax')&&KEEP.beta);}
-function stepTo(k){var sl=SLM[k];if(kept(k))return P[k];return Math.round(Math.min(sl.max,Math.max(sl.min,P[k]+STEP[k].d))*1e4)/1e4;}
-function params(){var steps={};Object.keys(STEP).forEach(function(k){steps[k]=stepTo(k)-P[k];});
-  return Object.assign({},P,{locks:Object.assign({},LOCK),frozen:Object.assign({},FROZ),steps:steps});}
+function stepTo(k){var sl=SLM[k];if(!sl||kept(k))return P[k];return Math.round(Math.min(sl.max,Math.max(sl.min,P[k]+STEP[k].d))*1e4)/1e4;}
+function frGrid(){if(!ABS())return null;var mn=SLM.te.min,mx=SLM.te.max,st=Math.max(10,Math.round((mx-mn)/20/10)*10),a=[];for(var t=mn;t<=mx+1e-9;t+=st)a.push(t);return a;}
+function params(){var steps={};Object.keys(STEP).forEach(function(k){if(SLM[k])steps[k]=stepTo(k)-P[k];});
+  if(U.kind==='hedge'){steps.cashMin=-steps.gross;delete steps.gross;}
+  var g=frGrid();if(g)steps=Object.assign(steps,{});
+  return Object.assign({},P,{locks:Object.assign({},LOCK),frozen:Object.assign({},FROZ),steps:steps,grid:g});}
 /* the frontier is unchanged by the tracking error limit itself, unless a minimum trade size makes each answer depend on the last */
 function frKey(){var o={};Object.keys(P).forEach(function(k){if(k!=='te'||minOn())o[k]=P[k];});return JSON.stringify(o)+JSON.stringify(LOCK)+JSON.stringify(FROZ);}
 function handle(msg){
-  if(msg.r){inflight=false;clearTimeout(dog);if(queued){queued=false;run();return;}if(msg.id===reqId){R=msg.r;G=null;GD=false;$('strip').classList.remove('busy');render();}}
-  if(msg.gains&&msg.id===reqId){G=msg.gains;GD=!!msg.gDone;renderPrices();}
+  if(msg.r){inflight=false;clearTimeout(dog);if(queued){queued=false;run();return;}if(msg.id===reqId){R=msg.r;fromEngine(R);G=null;GD=false;$('strip').classList.remove('busy');render();}}
+  if(msg.gains&&msg.id===reqId){G=msg.gains;if(U.kind==='hedge'&&'cashMin' in G)G.gross=G.cashMin;GD=!!msg.gDone;renderPrices();}
   if(msg.frDone&&msg.id===reqId){FR={key:reqKey,pts:msg.fr,done:true};if(tab==='fr')renderPanel();}}
+/* a hedge-fund answer comes over long and short instruments: net it onto the buckets, and show the cash limit as gross leverage */
+function fromEngine(r){if(U.kind!=='hedge')return;r.wE=r.w;r.w=netOf({kind:'hedge',nBase:n},r.wE);r.m.fund=(P.fund||0)/100*r.m.gross;
+  r.rep.forEach(function(x){if(x.kind==='Cash'){x.kind='Gross';x.name='Gross leverage';x.key='gross';x.val=100-x.val;x.lo=0;x.hi=P.gross;x.st=x.st==='min'?'max':x.st==='max'?'min':x.st;}});
+  r.price.gross=r.price.cashMin||0;}
+var UEc={key:'',U:null};
+function solveU(){var key=U.id+'|'+P.sofr+'|'+P.fund;if(UEc.key!==key)UEc={key:key,U:portU(BASE,SPEC[U.id],P)};return UEc.U;}
+function mapNow(){if(U.kind!=='hedge')return mapBonds(U,R.w,rule()).bw;var UE=solveU(),fz={},K=BD.length,k;for(k in FROZ){fz[k]=FROZ[k];fz[+k+K]=FROZ[k];}
+  return netBonds(UE,mapBonds(UE,R.wE,{minCT:P.minCT,minUSD:P.minUSD,nav:P.nav,frozen:fz}).bw);}
 /* the solver runs in a worker so the page stays responsive; if the worker cannot start or stalls, the page solves by itself */
 function dropWorker(){if(!worker)return;try{worker.terminate();}catch(e){}worker=null;clearTimeout(dog);if(inflight){inflight=false;run();}}
-try{var src=$('engine').textContent+'\nvar S=makeSession('+(DATA?'universeFromData('+JSON.stringify(DATA)+')':'buildUniverse(7)')+',function(m){postMessage(m);});onmessage=function(e){S.request(e.data.id,e.data.p,e.data.needFr);};postMessage({ready:1});';
+try{var src=$('engine').textContent+'\nvar DD='+(DATA?JSON.stringify(DATA):'null')+',B0=DD?universeFromData(DD):buildUniverse(7),PT;try{PT=filePorts(B0,DD);}catch(e){PT=demoPorts(B0);}\nvar S=makeMulti(B0,PT,function(m){postMessage(m);});onmessage=function(e){S.request(e.data.id,e.data.p,e.data.needFr);};postMessage({ready:1});';
   worker=new Worker(URL.createObjectURL(new Blob([src],{type:'text/javascript'})));
   worker.onmessage=function(e){if(e.data&&e.data.ready){wready=true;return;}handle(e.data);};
   worker.onerror=dropWorker;
@@ -603,7 +677,7 @@ function run(){$('strip').classList.add('busy');
   var key=frKey(),msg={id:++reqId,p:params(),needFr:!(FR.done&&FR.key===key)};
   inflight=true;reqKey=key;
   if(worker){worker.postMessage(msg);clearTimeout(dog);dog=setTimeout(dropWorker,30000);}
-  else{if(!session)session=makeSession(U,handle);setTimeout(function(){session.request(msg.id,msg.p,msg.needFr);},30);}}
+  else{if(!session)session=makeMulti(BASE,PORTS,handle);setTimeout(function(){session.request(msg.id,msg.p,msg.needFr);},30);}}
 
 /* ---------- measures: every statistic in market value %, DTS, DTS ratio or CTDTS ---------- */
 var MEAS={
@@ -613,10 +687,10 @@ var MEAS={
  ct:{label:'CTDTS',unit:'market value % × DTS',tip:'CTDTS: contribution to DTS, market value weight × DTS. The CTDTS of all positions adds up to the portfolio\'s DTS.',lv:function(v){return f(v,1);},ac:function(v){return sg(v,1);},act:true}};
 function bondTrade(k){var t=BW[k]-BD[k].w0;return Math.abs(t)<0.004?0:t;}
 /* aggregate a set of bonds: index, current and proposed market value and CTDTS, trades, expected return against the index */
-function seg(ids){var s={n:ids.length,Wi:0,W0:0,W1:0,Ci:0,C0:0,C1:0,tr:0,gross:0,nTr:0,gd:0,ac:0,mu:0,buy:0,sell:0,buyC:0,sellC:0},i;
+function seg(ids){var s={n:ids.length,Wi:0,W0:0,W1:0,Ci:0,C0:0,C1:0,tr:0,gross:0,nTr:0,gd:0,ac:0,mu:0,buy:0,sell:0,buyC:0,sellC:0,Ii:0,Id:0,Im:0},i;
   for(i=0;i<ids.length;i++){var k=ids[i],d=BD[k],t=bondTrade(k);s.Wi+=d.wb;s.W0+=d.w0;s.W1+=BW[k];s.Ci+=d.wb*d.dts;s.C0+=d.w0*d.dts;s.C1+=BW[k]*d.dts;
-    if(t!==0){s.tr+=t;s.gross+=Math.abs(t);s.nTr++;s.gd+=Math.abs(t)*d.dts;if(t>0){s.buy+=t;s.buyC+=t*d.dts;}else{s.sell-=t;s.sellC-=t*d.dts;}}s.ac+=(BW[k]-d.wb)*(d.mu-muB);s.mu+=d.wb*d.mu;}
-  s.xr=s.Wi>1e-9?s.mu/s.Wi-muB:null;s.trC=s.C1-s.C0;s.trDts=s.gross>1e-9?s.gd/s.gross*100:null;
+    if(t!==0){s.tr+=t;s.gross+=Math.abs(t);s.nTr++;s.gd+=Math.abs(t)*d.dts;if(t>0){s.buy+=t;s.buyC+=t*d.dts;}else{s.sell-=t;s.sellC-=t*d.dts;}}s.ac+=(BW[k]-d.wb)*(d.mu-muB);s.mu+=d.wb*d.mu;var wi=d.wi==null?d.wb:d.wi;s.Ii+=wi;s.Id+=wi*d.dts;s.Im+=wi*d.mu;}
+  s.xr=s.Wi>1e-9?s.mu/s.Wi-muB:s.Ii>1e-9?s.Im/s.Ii-muB:null;s.trC=s.C1-s.C0;s.trDts=s.gross>1e-9?s.gd/s.gross*100:null;
   s.both=s.buy>1e-9&&s.sell>1e-9;s.sw=s.both&&Math.abs(s.tr)<0.02*s.gross;return s;}   // sw: a switch, buys and sells that offset
 /* the trade of a row in dollars: a switch shows what is traded each way, a mix of buys and sells shows the net */
 function tradeTxt(s){return !s.nTr?'no trade':s.sw?'switch $'+mio(usd(s.gross/2))+' mio':money(s.tr)+(s.both?' net':'');}
@@ -643,14 +717,14 @@ function groups(level,ids){ids=ids||allIds();var out=[],map={},k;
 
 /* ---------- scorecard and summary ---------- */
 var SH=null;
-function refresh(){SH=shocks(U,P);CTX=cases(U,P);CTX.sofr=P.sofr;M0=metrics(U,U.w0,CTX);}
+function refresh(){SH=shocks(U,P);CTX=cases(U,P);CTX.sofr=P.sofr;muB=ABS()?P.sofr:U.benchRet;M0=metricsP(U,U.w0,CTX);}
 function meter(frac,cls){return '<div class="meter '+(cls||'')+'"><i style="width:'+Math.max(0,Math.min(100,frac*100)).toFixed(1)+'%"></i></div>';}
 function renderStrip(){var m=R.m,st={};R.rep.forEach(function(x){if(!st[x.kind])st[x.kind]=x.st;});
   function cls(k){return st[k]==='breach'?'bad':(st[k]==='max'||st[k]==='min'?'full':'');}
   var bp=(m.beta-P.betaMin)/(P.betaMax-P.betaMin);
   $('kpis').innerHTML=
-   '<div class="kpi" data-tip="Expected return over the index for the proposed portfolio, after trading costs, with cash earning SOFR. Below it, the same for today\'s portfolio."><div class="l">Exp. alpha</div><div class="v">'+sg(m.net,0)+'<small>bp</small></div><div class="d">now '+sg(M0.alpha,0)+'</div></div>'+
-   '<div class="kpi" data-tip="Expected tracking error of the proposed portfolio against the index, and the limit. The bar shows how much of the limit is used; it turns amber when the limit binds."><div class="l">Track. error</div><div class="v">'+f(m.te,0)+'<small>bp</small></div><div class="d">max '+P.te+'</div>'+meter(m.te/P.te,cls('Tracking error'))+'</div>'+
+   '<div class="kpi" data-tip="'+esc(Wd('alphaT')+' Proposed portfolio; below it, today\'s.')+'"><div class="l">'+Wd('alpha')+'</div><div class="v">'+sg(m.net,0)+'<small>bp</small></div><div class="d">now '+sg(M0.alpha,0)+'</div></div>'+
+   '<div class="kpi" data-tip="'+esc(Wd('teT')+' The bar shows how much of the limit is used; it turns amber when the limit binds.')+'"><div class="l">'+Wd('te')+'</div><div class="v">'+f(m.te,0)+'<small>bp</small></div><div class="d">max '+P.te+'</div>'+meter(m.te/P.te,cls('Tracking error'))+'</div>'+
    '<div class="kpi" data-tip="Beta of the proposed portfolio to the index, and the allowed range. The marker shows where it sits in the range."><div class="l">Beta</div><div class="v">'+f(m.beta)+'</div><div class="d">'+betaTxt()+'</div><div class="meter '+cls('Beta')+'"><b style="left:'+Math.max(2,Math.min(98,bp*100)).toFixed(1)+'%"></b></div></div>'+
    '<div class="kpi" data-tip="One-way turnover of the proposed trades as % of NAV, and the limit."><div class="l">Turnover</div><div class="v">'+f(m.turnover,1)+'<small>%</small></div><div class="d">max '+P.turnover+'</div>'+meter(m.turnover/P.turnover,cls('Turnover'))+'</div>';
 }
@@ -658,19 +732,23 @@ function tradeStats(){var nb=0,cs={},minC=1e9,minU=1e9,buy=0,sell=0,k;for(k=0;k<
   return {nb:nb,nc:Object.keys(cs).length,minC:minC,minU:minU,buy:buy,sell:sell};}
 function renderSummary(){var m=R.m,ts=tradeStats();
   // [label, current, proposed, limit, current outside?, proposed outside?, help]
-  var rows=[['Expected alpha, net',bp0(M0.alpha),bp0(m.net),'',0,0,'Expected return over the index, after trading costs. Cash earns SOFR.'],
+  var hf=U.kind==='hedge',ab=ABS();
+  var rows=[[Wd('alphaL'),bp0(M0.alpha),bp0(m.net),'',0,0,Wd('alphaT')],
    ['Trading cost','',f(m.cost,0)+' bp<small>$'+mio(m.cost/1e4*P.nav)+' mio</small>','',0,0,'Bid-ask cost of the proposed trades, in bp of NAV and in dollars.'],
-   ['Tracking error',f(M0.te,0)+' bp',f(m.te,0)+' bp','≤ '+P.te+' bp',M0.te>P.te+tolOf(P.te),m.te>P.te+tolOf(P.te),'Expected volatility of the return difference against the index.'],
-   ['Information ratio',f(M0.te>0.5?M0.alpha/M0.te:0),f(m.ir),'',0,0,'Expected alpha divided by tracking error.'],
+   [Wd('teL'),f(M0.te,0)+' bp',f(m.te,0)+' bp','≤ '+P.te+' bp',M0.te>P.te+tolOf(P.te),m.te>P.te+tolOf(P.te),Wd('teT')],
+   [Wd('ir'),f(M0.te>0.5?M0.alpha/M0.te:0),f(m.ir),'',0,0,ab?'Expected return over SOFR divided by volatility.':'Expected alpha divided by tracking error.'],
    ['Beta',f(M0.beta),f(m.beta),betaTxt(),M0.beta<P.betaMin-0.004||M0.beta>P.betaMax+0.004,m.beta<P.betaMin-0.004||m.beta>P.betaMax+0.004,'Sensitivity to the index\'s spread moves, from the covariance matrix.'],
-   ['DTS ratio',f(M0.ratio)+'×',f(m.ratio)+'×','',0,0,'Portfolio DTS divided by index DTS ('+num(U.benchDts*100)+').'],
-   ['Active CTDTS',sgn(M0.adts),sgn(m.adts),'',0,0,'Portfolio DTS minus index DTS.'],
-   ['Bull-case alpha',bp0(M0.bull),bp0(m.bull),'≥ '+bp0(P.bull),M0.bull<P.bull-0.6,m.bull<P.bull-0.6,'Alpha if every name lands in its bull case at once.'],
-   ['Bear-case alpha',bp0(M0.bear),bp0(m.bear),'≥ '+bp0(P.bear),M0.bear<P.bear-0.6,m.bear<P.bear-0.6,'Alpha if every name lands in its bear case at once.'],
+   [ab?'DTS vs index':'DTS ratio',f(M0.ratio)+'×',f(m.ratio)+'×','',0,0,'Portfolio DTS divided by index DTS ('+num(U.benchDts*100)+').'],
+   ab?[hf?'Net DTS':'Portfolio DTS',sgn(M0.dts),sgn(m.dts),'',0,0,hf?'DTS of the longs minus DTS of the shorts.':'Sum of CTDTS over all holdings.']:['Active CTDTS',sgn(M0.adts),sgn(m.adts),'',0,0,'Portfolio DTS minus index DTS.'],
+   [Wd('bull'),bp0(M0.bull),bp0(m.bull),'≥ '+bp0(P.bull),M0.bull<P.bull-0.6,m.bull<P.bull-0.6,(ab?'Return over SOFR':'Alpha')+' if every name lands in its bull case at once.'],
+   [Wd('bear'),bp0(M0.bear),bp0(m.bear),'≥ '+bp0(P.bear),M0.bear<P.bear-0.6,m.bear<P.bear-0.6,(ab?'Return over SOFR':'Alpha')+' if every name lands in its bear case at once.'],
    ['Worst single name',bp0(M0.name.v),bp0(m.name.v),'≥ −'+P.name+' bp',M0.name.v<-P.name-0.6,m.name.v<-P.name-0.6,'Largest alpha loss if one country alone lands in its bull or bear case.'],
-   ['Cash',f(M0.cash,1)+'%',f(m.cash,1)+'%',P.cashMin+'–'+P.cashMax+'%',M0.cash<P.cashMin-0.03||M0.cash>P.cashMax+0.03,m.cash<P.cashMin-0.03||m.cash>P.cashMax+0.03,'Cash as % of NAV. It earns SOFR ('+P.sofr+'%).'],
+   hf?['Gross leverage',f(M0.gross,1)+'%',f(m.gross,1)+'%','≤ '+P.gross+'%',M0.gross>P.gross+0.03,m.gross>P.gross+0.03,'Longs plus shorts, % of NAV. It may not exceed 100%.']:
+     ['Cash',f(M0.cash,1)+'%',f(m.cash,1)+'%',P.cashMin+'–'+P.cashMax+'%',M0.cash<P.cashMin-0.03||M0.cash>P.cashMax+0.03,m.cash<P.cashMin-0.03||m.cash>P.cashMax+0.03,'Cash as % of NAV. It earns SOFR ('+P.sofr+'%).'],
    ['Turnover','',f(m.turnover,1)+'%<small>$'+mio(usd(m.turnover))+' mio</small>','≤ '+P.turnover+'%',0,m.turnover>P.turnover+0.05,'One-way turnover of the proposed trades.'],
    ['Trades','',ts.nb+' bonds<small>'+ts.nc+' countries</small>','',0,0,'Number of bond trades and of countries traded.']];
+  if(hf){rows.splice(2,0,['Funding cost',f(M0.fund,0)+' bp',f(m.fund,0)+' bp','',0,0,'A year of funding at the spread of '+P.fund+' bp on every position: longs pay SOFR + spread, shorts earn SOFR − spread. Already taken out of the return above.']);
+    rows.splice(rows.length-2,0,['Net exposure',sg(M0.netx,1)+'%',sg(m.netx,1)+'%',sg(P.netMin,0)+' to '+sg(P.netMax,0)+'%',M0.netx<P.netMin-0.03||M0.netx>P.netMax+0.03,m.netx<P.netMin-0.03||m.netx>P.netMax+0.03,'Longs minus shorts, % of NAV.']);}
   $('sum').innerHTML='<thead><tr><th>Measure</th><th>Current</th><th>Proposed</th><th>Limit</th></tr></thead><tbody>'+rows.map(function(r){return '<tr><td><span data-tip="'+esc(r[6])+'">'+r[0]+'</span></td><td'+(r[4]?' class="bad"':'')+'>'+r[1]+'</td><td'+(r[5]?' class="bad"':'')+'>'+r[2]+'</td><td>'+r[3]+'</td></tr>';}).join('')+'</tbody>';
   var ft='Worst single name now: '+caseName(M0.name)+'. Proposed: '+caseName(m.name)+'. Red marks a value outside its limit.';
   if(ts.nb&&minOn()){ft+=' Smallest trade: $'+mio(ts.minU)+' mio; smallest by risk: '+f(ts.minC,1)+' CTDTS.';
@@ -685,21 +763,24 @@ function renderSummary(){var m=R.m,ts=tradeStats();
 /* ---------- price of each binding limit ---------- */
 function priceRows(){var out=[],by={};
   R.rep.forEach(function(x){if(x.st==='max'||x.st==='min')(by[x.key]=by[x.key]||[]).push(x);});
-  Object.keys(STEP).forEach(function(k){var hits=by[k]||[],pr=R.price[k]||0,st=STEP[k];
+  Object.keys(STEP).forEach(function(k){if(!SLM[k])return;var hits=by[k]||[],pr=R.price[k]||0,st=STEP[k];
     var nv=stepTo(k),d=nv-P[k],full=pr*Math.abs(st.d)/st.u*100,has=G&&(k in G),ex=has&&G[k]!=null?G[k]:null;
     if(!hits.length&&full<0.05&&!(ex>0.05))return;
     out.push({k:k,hits:hits,d:d,nv:nv,est:pr*Math.abs(d)/st.u*100,exact:ex,wait:!has&&!GD,rank:ex!=null?ex:full});});
   out.sort(function(a,b){return b.rank-a.rank;});return out;}
 function priceDesc(o){var k=o.k,h=o.hits;
-  if(k==='te')return ['Tracking error','at '+P.te+' bp'];
+  if(k==='te')return [Wd('teL'),'at '+P.te+' bp'];
+  if(k==='gross')return ['Gross leverage','at max '+P.gross+'%'];
+  if(k==='netMin')return ['Net exposure','at min '+sg(P.netMin,0)+'%'];
+  if(k==='netMax')return ['Net exposure','at max '+sg(P.netMax,0)+'%'];
   if(k==='turnover')return ['Turnover','at '+P.turnover+'%'];
   if(k==='betaMax')return ['Beta','at max '+f(P.betaMax)];
   if(k==='betaMin')return ['Beta','at min '+f(P.betaMin)];
   if(k==='cashMin')return ['Cash','at min '+P.cashMin+'%'];
   if(k==='cashMax')return ['Cash','at max '+P.cashMax+'%'];
-  if(k==='bull')return ['Bull-case alpha','at '+bp0(P.bull)];
-  if(k==='bear')return ['Bear-case alpha','at '+bp0(P.bear)];
-  var nm={country:'Country active limit',region:'Region active limit',quality:'Quality active limit',sector:'Type active limit',name:'Single-name limit'}[k],lim=k==='name'?P.name+' bp':'±'+P[k]+'%';
+  if(k==='bull')return [Wd('bull'),'at '+bp0(P.bull)];
+  if(k==='bear')return [Wd('bear'),'at '+bp0(P.bear)];
+  var aw=U.kind==='hedge'?' net limit':U.kind==='long'?' limit':' active limit',nm={country:'Country'+aw,region:'Region'+aw,quality:'Quality'+aw,sector:'Type'+aw,name:'Single-name limit',cgross:'Country gross limit'}[k],lim=k==='name'?P.name+' bp':k==='cgross'?'≤ '+P[k]+'%':'±'+P[k]+'%';
   if(!h.length)return [nm,'close to '+lim];
   h=h.slice().sort(function(a,b){return (b.price||0)-(a.price||0);});
   var show=h.slice(0,3).map(function(x){return x.name+(k==='name'?(x.up?' rally':' sell-off'):'');}).join(', ')+(h.length>3?' +'+(h.length-3):'');
@@ -736,7 +817,7 @@ function axFmt(m){return m==='mv'?function(v){return f(v,1);}:m==='ct'?function(
 function pathAttr(p){return esc(JSON.stringify(p));}
 /* position against the index, before → after, in the chosen measure */
 function posText(g){var s=g.s,L=levels(s,measure),M=MEAS[measure];
-  if(M.act)return '<span>active '+na(dif(L.now,L.idx),M.ac)+' → '+na(dif(L.nw,L.idx),M.ac)+'</span>';
+  if(M.act)return '<span>'+Wd('act').toLowerCase()+' '+na(dif(L.now,L.idx),M.ac)+' → '+na(dif(L.nw,L.idx),M.ac)+'</span>';
   if(measure==='ratio')return '<span>ratio '+na(L.now,M.lv)+' → '+na(L.nw,M.lv)+'</span>';
   if(g.ids.length===1)return '';                       // one bond: its DTS does not change, and it is shown on the right
   return '<span>DTS '+na(L.now,M.lv)+' → '+na(L.nw,M.lv)+'</span> <span>index '+na(L.idx,M.lv)+'</span>';}
@@ -748,7 +829,7 @@ function rowTip(g){var s=g.s,rt=function(a,b){return b>1e-9?f(a/b,2)+'×':'–';
     '\nCTDTS: index '+f(s.Ci,1)+', now '+f(s.C0,1)+', new '+f(s.C1,1)+
     '\nDTS: index '+dt(s.Ci,s.Wi)+', now '+dt(s.C0,s.W0)+', new '+dt(s.C1,s.W1)+
     '\nDTS ratio: now '+rt(s.C0,s.Ci)+', new '+rt(s.C1,s.Ci)+
-    '\nExpected return vs index: '+na(s.xr,function(v){return sg(v,1)+'%';})+
+    '\nExpected return '+Wd('vs')+': '+na(s.xr,function(v){return sg(v,1)+'%';})+
     '\nClick to drill down.';}
 
 /* ---------- trades ---------- */
@@ -781,7 +862,7 @@ function pruneSel(){var has={},k;tradedIds().forEach(function(j){has[BD[j].c]=1;
 function selState(off){var w=new Float64Array(n),k,turn=0,cost=0,nb=0;
   for(k=0;k<BD.length;k++){var t=bondTrade(k),d=BD[k],use=t!==0&&!off(k);w[d.b]+=t===0?BW[k]:use?BW[k]:d.w0;
     if(use){turn+=Math.abs(t);cost+=Math.abs(t)/100*P.cost*B[d.b].tc;nb++;}}
-  var m=metrics(U,w,CTX);m.turnover=turn/2;m.cost=cost;m.net=m.alpha-cost;m.nb=nb;m.w=w;return m;}
+  var m=metricsP(U,w,CTX);m.turnover=turn/2;m.cost=cost;m.net=m.alpha-cost;m.nb=nb;m.w=w;return m;}
 function groupBreaches(w){var out=[],ct=P.basis==='ct',Db=U.benchDts;
   [['c','country',CTRY.length,function(x){return CTRY[x][0];}],['reg','region',REG.length,function(x){return REG[x];}],['q','quality',QUAL.length,function(x){return QUAL[x];}],['sec','sector',SECN.length,function(x){return SECN[x];}]].forEach(function(d){
     var a=new Float64Array(d[2]),i,g;for(i=0;i<n;i++)a[B[i][d[0]]]+=(w[i]-U.wb[i])*(ct?B[i].dts/Db:1);
@@ -809,14 +890,17 @@ function renderSel(){var items=selItems(),all=selState(function(){return false;}
   function row(l,a,b,lim,bad,tip){return '<tr><td><span data-tip="'+esc(tip)+'">'+l+'</span></td><td>'+a+'</td><td'+(bad?' class="bad"':'')+'>'+b+'</td><td>'+lim+'</td></tr>';}
   var ir=function(m){return m.te>0.5?f(m.net/m.te):'–';};
   h+='<div class="scroll"><table class="sum"><thead><tr><th>Measure</th><th>All trades</th><th>Selected</th><th>Limit</th></tr></thead><tbody>'+
-    row('Expected alpha, net',bp0(all.net),bp0(cur.net),'',0,'Expected return over the index after trading costs, with cash earning SOFR.')+
-    row('Tracking error',f(all.te,0)+' bp',f(cur.te,0)+' bp','≤ '+P.te+' bp',cur.te>P.te+tolOf(P.te),'Expected volatility of the return difference against the index.')+
-    row('Information ratio',ir(all),ir(cur),'',0,'Expected alpha divided by tracking error.')+
+    row(Wd('alphaL'),bp0(all.net),bp0(cur.net),'',0,Wd('alphaT'))+
+    row(Wd('teL'),f(all.te,0)+' bp',f(cur.te,0)+' bp','≤ '+P.te+' bp',cur.te>P.te+tolOf(P.te),Wd('teT'))+
+    row(Wd('ir'),ir(all),ir(cur),'',0,ABS()?'Expected return over SOFR divided by volatility.':'Expected alpha divided by tracking error.')+
     row('Beta',f(all.beta),f(cur.beta),betaTxt(),cur.beta<P.betaMin-0.004||cur.beta>P.betaMax+0.004,'Sensitivity to the index\'s spread moves.')+
-    row('Bull-case alpha',bp0(all.bull),bp0(cur.bull),'≥ '+bp0(P.bull),cur.bull<P.bull-0.6,'Alpha if every name lands in its bull case at once.')+
-    row('Bear-case alpha',bp0(all.bear),bp0(cur.bear),'≥ '+bp0(P.bear),cur.bear<P.bear-0.6,'Alpha if every name lands in its bear case at once.')+
+    row(Wd('bull'),bp0(all.bull),bp0(cur.bull),'≥ '+bp0(P.bull),cur.bull<P.bull-0.6,(ABS()?'Return over SOFR':'Alpha')+' if every name lands in its bull case at once.')+
+    row(Wd('bear'),bp0(all.bear),bp0(cur.bear),'≥ '+bp0(P.bear),cur.bear<P.bear-0.6,(ABS()?'Return over SOFR':'Alpha')+' if every name lands in its bear case at once.')+
     row('Worst single name',bp0(all.name.v),bp0(cur.name.v),'≥ −'+P.name+' bp',cur.name.v<-P.name-0.6,'Largest alpha loss if one country alone lands in its bull or bear case. Now: '+caseName(cur.name)+'.')+
-    row('Cash',f(all.cash,1).replace('-','−')+'%',f(cur.cash,1).replace('-','−')+'%',P.cashMin+'–'+P.cashMax+'%',cur.cash<P.cashMin-0.03||cur.cash>P.cashMax+0.03,'Cash as % of NAV. An unticked buy leaves its money in cash; an unticked sell is paid for from cash.')+
+    (U.kind==='hedge'?row('Gross leverage',f(all.gross,1)+'%',f(cur.gross,1)+'%','≤ '+P.gross+'%',cur.gross>P.gross+0.03,'Longs plus shorts. An unticked trade leaves the position where it is today.')+
+      row('Net exposure',sg(all.netx,1)+'%',sg(cur.netx,1)+'%',sg(P.netMin,0)+' to '+sg(P.netMax,0)+'%',cur.netx<P.netMin-0.03||cur.netx>P.netMax+0.03,'Longs minus shorts.')+
+      row('Funding cost',f(all.fund,0)+' bp',f(cur.fund,0)+' bp','',0,'A year of funding at '+P.fund+' bp on every position.'):
+      row('Cash',f(all.cash,1).replace('-','−')+'%',f(cur.cash,1).replace('-','−')+'%',P.cashMin+'–'+P.cashMax+'%',cur.cash<P.cashMin-0.03||cur.cash>P.cashMax+0.03,'Cash as % of NAV. An unticked buy leaves its money in cash; an unticked sell is paid for from cash.'))+
     row('Turnover',f(all.turnover,1)+'%',f(cur.turnover,1)+'%','≤ '+P.turnover+'%',cur.turnover>P.turnover+0.05,'One-way turnover of the trades.')+
     row('Trading cost',f(all.cost,0)+' bp',f(cur.cost,0)+' bp','',0,'Bid-ask cost of the trades.')+
     row('Bond trades',all.nb,cur.nb,'',0,'Number of bond trades.')+'</tbody></table></div>';
@@ -861,14 +945,15 @@ function macTrades(j,dir){var cands=[],rl=rule(),k,best=0;
   for(k=0;k<BD.length;k++){var d=BD[k],b=B[d.b],lk=LOCK[d.b]|0,W=effW(k),mn=minOn()?minPct(d.dts,rl):0,S=Math.max(0.5,mn),sides=[];
     if(FROZ[k]||lk===1)continue;
     if(!lk)sides.push([1,S]);
-    if(W>=S-1e-9)sides.push([-1,S]);else if(W>1e-6&&W>=mn-1e-9)sides.push([-1,W]);
+    if(U.kind==='hedge'){if(!lk)sides.push([-1,S]);}
+    else if(W>=S-1e-9)sides.push([-1,S]);else if(W>1e-6&&W>=mn-1e-9)sides.push([-1,W]);
     sides.forEach(function(sd){var de=sd[0]*sd[1]*MR[k][j];if(de*dir<=1e-9)return;
-      var da=sd[0]*sd[1]*(d.mu-P.sofr)-sd[1]/100*P.cost*b.tc;cands.push({k:k,side:sd[0],size:sd[1],de:de,da:da});best=Math.max(best,Math.abs(de));});}
+      var da=sd[0]*sd[1]*(d.mu-P.sofr)-sd[1]/100*P.cost*b.tc-(U.kind==='hedge'?(P.fund||0)/100*(Math.abs(W+sd[0]*sd[1])-Math.abs(W)):0);cands.push({k:k,side:sd[0],size:sd[1],de:de,da:da});best=Math.max(best,Math.abs(de));});}
   cands=cands.filter(function(x){return Math.abs(x.de)>=0.3*best;});
   cands.sort(function(x,y){var gx=x.da>=0?0:1,gy=y.da>=0?0:1;if(gx!==gy)return gx-gy;return gx===0?Math.abs(y.de)-Math.abs(x.de):(-x.da/Math.abs(x.de))-(-y.da/Math.abs(y.de));});
   cands=cands.slice(0,5);
-  var w=new Float64Array(n);for(k=0;k<BD.length;k++)w[BD[k].b]+=effW(k);var te0=metrics(U,w,CTX).te;
-  cands.forEach(function(x){var bi=BD[x.k].b;w[bi]+=x.side*x.size;x.dte=metrics(U,w,CTX).te-te0;w[bi]-=x.side*x.size;});
+  var w=new Float64Array(n);for(k=0;k<BD.length;k++)w[BD[k].b]+=effW(k);var te0=metricsP(U,w,CTX).te;
+  cands.forEach(function(x){var bi=BD[x.k].b;w[bi]+=x.side*x.size;x.dte=metricsP(U,w,CTX).te-te0;w[bi]-=x.side*x.size;});
   return cands;}
 function renderMac(){if(!MAC.length){$('panel').innerHTML='<p class="note">The data file has no macro factor sensitivities. Add a "macro" list to each bond to see exposures here.</p>';return;}
   if(macF>=MAC.length)macF=0;var m=MAC[macF],h='';
@@ -894,7 +979,7 @@ function renderFrontier(){
   if(!R.feasible){$('panel').innerHTML='<p class="note">No frontier to show: the limits cannot all be met.</p>';return;}
   var fresh=FR.done&&FR.key===frKey(),pts=frPts(),ok=pts.filter(function(p){return p.ok;}),lines=[],h='';
   if(fresh&&ok.length>1){var at=frAt(ok,M0.te),kink=null;
-    if(at!=null)lines.push('At today’s tracking error of '+f(M0.te,0)+' bp, the best portfolio’s alpha is '+bp0(at)+', against '+bp0(M0.alpha)+' now.');
+    if(at!=null)lines.push('At today’s '+Wd('teL').toLowerCase()+' of '+f(M0.te,0)+' bp, the best portfolio’s '+Wd('ret')+' is '+bp0(at)+', against '+bp0(M0.alpha)+' now.');
     ok.forEach(function(p){if(!kink&&p.ach<p.te-tolOf(p.te))kink=p;});
     if(kink)lines.push('Above about '+f(kink.ach,0)+' bp the curve is flat: other limits bind first.');
     if(pts.length>ok.length)lines.push('Limits below '+ok[0].te+' bp are out of reach with '+P.turnover+'% turnover.');}
@@ -902,7 +987,7 @@ function renderFrontier(){
   var ftip='The curve is the most expected alpha (after costs) the optimizer can reach at each tracking error limit, keeping every other limit as it is. The index sits at zero alpha and zero tracking error; the slope of a line from the index to a point is its information ratio. Where the curve turns flat, some other limit binds before tracking error does. Tap the curve to move the tracking error limit there.';
   h+='<div class="legend" data-tip="'+esc(ftip)+'"><span><i class="dot"></i>Proposed</span><span><i class="ring"></i>Current</span><span><i class="dia"></i>Index</span><span><i class="lim"></i>Your limit</span><span><i class="dash"></i>Other limits bind</span>'+info(ftip,'About the frontier')+'</div>';
   h+='<div class="frc'+(fresh?'':' stale')+'" id="frc"></div>';
-  h+='<p class="foot">Best expected alpha against the index (bp, net of cost) at each tracking error limit, with every other limit unchanged.'+(minOn()?' With a minimum trade size the points away from your limit are close estimates.':'')+' Tap the curve to move the limit there.</p>';
+  h+='<p class="foot">Best expected '+(ABS()?'return over SOFR':'alpha against the index')+' (bp, net of cost'+(U.kind==='hedge'?' and funding':'')+') at each '+Wd('teL').toLowerCase()+' limit, with every other limit unchanged.'+(minOn()?' With a minimum trade size the points away from your limit are close estimates.':'')+' Tap the curve to move the limit there.</p>';
   if(fresh&&ok.length)h+='<details class="tblv"><summary>Show as table</summary><div class="scroll"><table><thead><tr><th>Limit, bp</th><th>Expected alpha</th><th>Tracking error used</th><th>Information ratio</th></tr></thead><tbody>'+
     pts.map(function(p){return '<tr><td>'+p.te+'</td><td>'+(p.ok?bp0(p.net):'out of reach')+'</td><td>'+(p.ok?f(p.ach,0)+' bp':'')+'</td><td>'+(p.ok&&p.ach>0.5?f(p.net/p.ach):'')+'</td></tr>';}).join('')+'</tbody></table></div></details>';
   $('panel').innerHTML=h;drawFrontier();}
@@ -911,12 +996,12 @@ function drawFrontier(){var el=$('frc');if(!el)return;
   var ok=frPts().filter(function(p){return p.ok;}),ys=[M0.alpha,0,R.m.net];ok.forEach(function(p){ys.push(p.net);});
   var lo=Math.min.apply(null,ys),hi=Math.max.apply(null,ys),pad=Math.max(5,(hi-lo)*0.15);lo-=pad*1.35;hi+=pad;
   var st=niceStep(hi-lo,5);
-  function X(t){return mL+t/300*pw;}function Y(q){return mT+(hi-q)/(hi-lo)*ph;}
+  var FX=SLM.te.max,ft=niceStep(FX,6);function X(t){return mL+t/FX*pw;}function Y(q){return mT+(hi-q)/(hi-lo)*ph;}
   function n1(q){return q.toFixed(1);}
   s+='<svg width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'" role="img" aria-label="Expected alpha against tracking error limit">';
   for(v=Math.ceil(lo/st)*st;v<=hi+1e-9;v+=st)s+='<line class="fg" x1="'+mL+'" x2="'+(W-mR)+'" y1="'+n1(Y(v))+'" y2="'+n1(Y(v))+'"/><text class="fa" x="'+(mL-10)+'" y="'+n1(Y(v))+'" dy=".32em" text-anchor="end">'+f(v,0)+'</text>';
-  for(i=0;i<=300;i+=50)s+='<text class="fa" x="'+n1(X(i))+'" y="'+(mT+ph+16)+'" text-anchor="middle">'+i+'</text>';
-  s+='<text class="fa" x="'+n1(mL+pw/2)+'" y="'+(H-3)+'" text-anchor="middle">Tracking error limit, bp</text>';
+  for(i=0;i<=FX+1e-9;i+=ft)s+='<text class="fa" x="'+n1(X(i))+'" y="'+(mT+ph+16)+'" text-anchor="middle">'+i+'</text>';
+  s+='<text class="fa" x="'+n1(mL+pw/2)+'" y="'+(H-3)+'" text-anchor="middle">'+Wd('teL')+' limit, bp</text>';
   s+='<line class="fx" x1="'+mL+'" x2="'+(W-mR)+'" y1="'+(mT+ph)+'" y2="'+(mT+ph)+'"/>';
   s+='<line class="flim" x1="'+n1(X(P.te))+'" x2="'+n1(X(P.te))+'" y1="'+(mT+2)+'" y2="'+(mT+ph)+'"/>';
   if(ok.length>1){var kink=-1;for(i=0;i<ok.length;i++)if(ok[i].ach<ok[i].te-tolOf(ok[i].te)){kink=i;break;}
@@ -926,7 +1011,7 @@ function drawFrontier(){var el=$('frc');if(!el)return;
     s+='<path class="far" d="'+path(allp)+'L'+n1(X(allp[allp.length-1].te))+' '+(mT+ph)+'L'+n1(X(allp[0].te))+' '+(mT+ph)+'Z"/>';
     if(solid.length>1)s+='<path class="fl" d="'+path(solid)+'"/>';
     if(dash.length>1)s+='<path class="fl flat" d="'+path(dash)+'"/>';}
-  var bx=X(0),by=Y(0),cx=X(M0.te),cy=Y(M0.alpha),px=X(Math.min(300,R.m.te)),py=Y(R.m.net);
+  var bx=X(0),by=Y(0),cx=X(M0.te),cy=Y(M0.alpha),px=X(Math.min(FX,R.m.te)),py=Y(R.m.net);
   s+='<path class="fbm" d="M'+n1(bx)+' '+n1(by-6)+'l6 6l-6 6l-6 -6z"/>';
   s+='<circle class="fcur" cx="'+n1(cx)+'" cy="'+n1(cy)+'" r="5"/>';
   s+='<circle class="fpro" cx="'+n1(px)+'" cy="'+n1(py)+'" r="6"/>';
@@ -938,9 +1023,9 @@ function drawFrontier(){var el=$('frc');if(!el)return;
   el.innerHTML=s+'</svg><div class="ftip" id="ftip" hidden></div>';
   if(!ok.length)return;
   var svg=el.firstChild,dot=$('fdot'),tip=$('ftip');
-  function nearest(e){var r=svg.getBoundingClientRect(),t=(e.clientX-r.left-mL)/pw*300,best=null;ok.forEach(function(p){if(!best||Math.abs(p.te-t)<Math.abs(best.te-t))best=p;});return best;}
+  function nearest(e){var r=svg.getBoundingClientRect(),t=(e.clientX-r.left-mL)/pw*FX,best=null;ok.forEach(function(p){if(!best||Math.abs(p.te-t)<Math.abs(best.te-t))best=p;});return best;}
   function show(e){var p=nearest(e);if(!p)return;dot.setAttribute('cx',n1(X(p.te)));dot.setAttribute('cy',n1(Y(p.net)));dot.style.display='';
-    tip.hidden=false;tip.innerHTML='Limit '+p.te+' bp: <b>'+bp0(p.net)+' alpha</b>'+(p.ach<p.te-tolOf(p.te)?'<br>uses only '+f(p.ach,0)+' bp':'')+'<br>information ratio '+(p.ach>0.5?f(p.net/p.ach):'–');
+    tip.hidden=false;tip.innerHTML='Limit '+p.te+' bp: <b>'+bp0(p.net)+' '+Wd('ret')+'</b>'+(p.ach<p.te-tolOf(p.te)?'<br>uses only '+f(p.ach,0)+' bp':'')+'<br>'+Wd('ir').toLowerCase()+' '+(p.ach>0.5?f(p.net/p.ach):'–');
     var tx=Math.min(W-tip.offsetWidth-4,Math.max(4,X(p.te)-tip.offsetWidth/2)),ty=Y(p.net)-tip.offsetHeight-12;if(ty<0)ty=Y(p.net)+14;
     tip.style.left=tx+'px';tip.style.top=ty+'px';}
   svg.addEventListener('pointermove',show);svg.addEventListener('pointerdown',show);
@@ -951,21 +1036,21 @@ var rz=null;window.addEventListener('resize',function(){clearTimeout(rz);rz=setT
 /* ---------- limits on a position, on both sides, in any measure ----------
    Everything is worked out as a band of active market value and then shown in the chosen measure. */
 var CIDS=(function(){var a=CTRY.map(function(){return [];});BD.forEach(function(d,k){a[d.c].push(k);});return a;})(),CB={};
-function dtsOf(s){return s.Wi>1e-9?s.Ci/s.Wi:null;}
+function dtsOf(s){return s.Wi>1e-9?s.Ci/s.Wi:s.Ii>1e-9?s.Id/s.Ii:null;}
 function conv(m,v,s,d){if(!isFinite(v)||m==='mv')return v;if(d==null)return null;return m==='ct'?v*d:s.Ci>1e-9?v*d/s.Ci:null;}   // ratio: as ratio minus 1
 function bandIn(m,bd){if(m==='dts')return null;var lo=conv(m,bd.lo,bd.s,bd.dl),hi=conv(m,bd.hi,bd.s,bd.dh);return lo==null||hi==null?null:[lo,hi];}
 function limTxt(m,v){return v==null||!isFinite(v)?'–':m==='mv'?sg(v,2)+'%':m==='ct'?sg(v,1):f(1+v,2)+'×';}
 function mkBand(parts,s,dl,dh){var lo=-Infinity,hi=Infinity;parts.forEach(function(x){lo=Math.max(lo,x.lo);hi=Math.min(hi,x.hi);});return {lo:lo,hi:hi,parts:parts,s:s,dl:dl,dh:dh};}
 /* region, rating and type: the active position limit only */
-function grpBand(key,s){var d=dtsOf(s);if(d==null)return null;var a=P.basis==='mv'?P[key]:P[key]*U.benchDts/d;return mkBand([{n:'Active position limit',lo:-a,hi:a}],s,d,d);}
+function grpBand(key,s){var d=dtsOf(s);if(d==null)return null;var a=P.basis==='mv'?P[key]:P[key]*U.benchDts/d,pt=[{n:ABS()?(U.kind==='hedge'?'Net position limit':'Position limit'):'Active position limit',lo:-a,hi:a}];if(U.kind==='long')pt.push({n:'No short position',lo:-s.Wi,hi:Infinity});return mkBand(pt,s,d,d);}
 /* a country: its active limit, and the most it can be under or over the index before a rally or a sell-off in it alone costs more than the single-name limit */
 function cband(c){if(CB[c])return CB[c];var s=seg(CIDS[c]),d=dtsOf(s),N=P.name,a=s.W1-s.Wi,cb=R.m.cb[c],ce=R.m.ce[c],ws=0,db=0,de=0;
-  bucketsOf(c).forEach(function(i){ws+=U.wb[i];db+=U.wb[i]*(CTX.bull[i]-B[i].mu);de+=U.wb[i]*(CTX.bear[i]-B[i].mu);});db/=ws;de/=ws;
+  var WI=U.wIdx||U.wb;bucketsOf(c).forEach(function(i){var q=WI[i]||1e-6;ws+=q;db+=q*(CTX.bull[i]-B[i].mu);de+=q*(CTX.bear[i]-B[i].mu);});db/=ws;de/=ws;
   var L=P.basis==='mv'?P.country:P.country*U.benchDts/d,act=s.C1-s.Ci;
-  var parts=[{n:'Country active limit',lo:-L,hi:L},
+  var parts=[{n:U.kind==='hedge'?'Country net limit':U.kind==='long'?'Country limit':'Country active limit',lo:-L,hi:L},
     {n:'Bull case: it rallies alone',lo:a<-1e-4&&cb<-1e-4?a*N/(-cb):db>1e-9?-N/db:-Infinity,hi:Infinity},
     {n:'Bear case: it sells off alone',lo:-Infinity,hi:a>1e-4&&ce<-1e-4?a*N/(-ce):de<-1e-9?N/(-de):Infinity},
-    {n:'No short position',lo:-s.Wi,hi:Infinity}];
+    U.kind==='hedge'?{n:'Country gross limit',lo:-P.cgross,hi:P.cgross}:{n:'No short position',lo:-s.Wi,hi:Infinity}];
   return CB[c]=mkBand(parts,s,a<-1e-4&&act<0?act/a:d,a>1e-4&&act>0?act/a:d);}
 /* a bond: the room its country has left under the same limits, with every other bond where the proposal puts it */
 function bondBand(k){var d=BD[k],b=B[d.b],N=P.name,a=BW[k]-d.wb,A=0,Act=0,Rc=0,Ec=0;
@@ -974,7 +1059,7 @@ function bondBand(k){var d=BD[k],b=B[d.b],N=P.name,a=BW[k]-d.wb,A=0,Act=0,Rc=0,E
   var parts=[P.basis==='mv'?{n:'Room under the country limit',lo:a-L-A,hi:a+L-A}:{n:'Room under the country limit',lo:a+(-L*Db-Act)/d.dts,hi:a+(L*Db-Act)/d.dts},
     {n:'Bull case: country rallies alone',lo:dbk>1e-9?a-(Rc+N)/dbk:-Infinity,hi:Infinity},
     {n:'Bear case: country sells off alone',lo:-Infinity,hi:dek<-1e-9?a+(Ec+N)/(-dek):Infinity},
-    {n:'No short position',lo:-d.wb,hi:Infinity}];
+    U.kind==='hedge'?{n:'Shorts allowed',lo:-Infinity,hi:Infinity}:{n:'No short position',lo:-d.wb,hi:Infinity}];
   return mkBand(parts,seg([k]),d.dts,d.dts);}
 /* the drill-down picture of a band: allowed range shaded, index line, today's ring, proposed dot, and the limits that make it up */
 function limitCard(bd){var m=measure==='dts'?'mv':measure,s=bd.s,L=levels(s,m),a0=dif(L.now,L.idx),a1=dif(L.nw,L.idx),B2=bandIn(m,bd)||[bd.lo,bd.hi],lo=B2[0],hi=B2[1];
@@ -1012,8 +1097,8 @@ function nameBlock(){var rows=[],c;
 function renderExpo(){
   var cs=groups('country').map(function(g){var L=levels(g.s,measure);g.k=Math.abs(dif(L.nw,L.idx)||0);return g;}).sort(function(a,b){return b.k-a.k;}).slice(0,10);
   var t='Each bar is the proposed position against the index: blue above it, orange below. The ring is today\'s position and the two ticks are the lowest and highest position allowed, in whatever measure is selected. Tap a row to drill down.';
-  var h='<div class="legend" data-tip="'+esc(t)+'"><span><i style="background:var(--buy)"></i>Over the index</span><span><i style="background:var(--sell)"></i>Under</span><span><i class="ring"></i>Current</span><span><i class="tick"></i>Limit</span><span>'+
-    (measure==='mv'?'Active market value, % of NAV':measure==='ct'?'Active CTDTS':measure==='ratio'?'DTS ratio minus 1':'DTS of holdings minus the index\'s')+'</span></div>';
+  var h='<div class="legend" data-tip="'+esc(t)+'"><span><i style="background:var(--buy)"></i>'+(ABS()?'Long':'Over the index')+'</span><span><i style="background:var(--sell)"></i>'+(ABS()?'Short':'Under')+'</span><span><i class="ring"></i>Current</span><span><i class="tick"></i>Limit</span><span>'+
+    (ABS()?(measure==='mv'?'Market value, % of NAV':measure==='ct'?'CTDTS':'DTS of holdings'):measure==='mv'?'Active market value, % of NAV':measure==='ct'?'Active CTDTS':measure==='ratio'?'DTS ratio minus 1':'DTS of holdings minus the index\'s')+'</span></div>';
   if(measure==='dts')h+='<p class="foot" style="margin:0 0 4px">The average DTS of the holdings has no limit of its own, so no ticks are drawn in this measure.</p>';
   var gb=function(key){return function(g){return grpBand(key,g.s);};},bs=P.basis==='mv'?'%':'% of index DTS';
   h+=expoBlock('Region',t,groups('reg'),gb('region'),'limit ±'+P.region+bs);
@@ -1031,12 +1116,12 @@ function cols(level){var M=MEAS[measure],a=M.act,u={mv:'%',ct:'CTDTS',dts:'DTS',
   c.push(['usd','Trade, $ mio','Net trade in millions of dollars.']);
   c.push(['lnw','New '+u,'The proposed position.'],['lnow','Now '+u,'Today\'s position.']);
   if(measure!=='ratio')c.push(['idx','Index '+u,'The index.']);
-  if(a)c.push(['nw','Active new','Proposed position minus the index.'],['now','Active now','Today\'s position minus the index.']);
+  if(a)c.push(['nw',Wd('act')+' new',ABS()?'Proposed position.':'Proposed position minus the index.'],['now',Wd('act')+' now',ABS()?'Today\'s position.':'Today\'s position minus the index.']);
   if((level==='country'||level==='bond')&&measure!=='dts'){var lw=measure==='ratio'?'DTS ratio':'active position';
     c.push(['lmin','Limit min','Lowest '+lw+' allowed: the tightest of the country limit, the bull-case single-name limit and a zero holding.'],['lmax','Limit max','Highest '+lw+' allowed: the tighter of the country limit and the bear-case single-name limit.']);}
   if(level==='bond')c.push(['spread','Spread','Spread in bp.'],['sd','Sprd dur','Spread duration in years.'],['dtsb','DTS','Spread duration × spread in bp.'],['yld','Yield','Yield in %.'],['price','Price','Clean price.']);
   else c.push(['nb','Bonds','Number of bonds.'],['ntr','Trades','Number of bond trades.']);
-  c.push(['xr','Exp. ret vs index','Expected return minus the index\'s expected return, in % points.'],['ac','Alpha contrib., bp','Proposed active weight × expected return against the index.']);
+  c.push(['xr','Exp. ret '+Wd('vs'),ABS()?'Expected return minus SOFR, in % points.':'Expected return minus the index\'s expected return, in % points.'],['ac',(ABS()?'Return':'Alpha')+' contrib., bp',ABS()?'Proposed position × expected return over SOFR.':'Proposed active weight × expected return against the index.']);
   return c;}
 function rowOf(g){var s=g.s,L=levels(s,measure),lp=g.path[g.path.length-1],bd=g.path.length===1&&lp.t==='c'?cband(lp.c):lp.t==='b'&&g.ids.length===1?bondBand(lp.k):null,bb=bd?bandIn(measure,bd):null,r={lmin:bb?bb[0]:null,lmax:bb?bb[1]:null,g:g,name:g.name,flow:flow(s,measure),usd:usd(s.tr),lnw:L.nw,lnow:L.now,idx:L.idx,nw:dif(L.nw,L.idx),now:dif(L.now,L.idx),nb:s.n,ntr:s.nTr,xr:s.xr,ac:s.ac};
   if(g.ids.length===1&&g.path[g.path.length-1].t==='b'){var d=BD[g.ids[0]];r.spread=d.spread;r.sd=d.sd;r.dtsb=d.dts*100;r.yld=d.yld;r.price=d.price;}return r;}
@@ -1074,7 +1159,7 @@ function renderPanel(){var lv=tab==='trades'||tab==='pos';
   if(!R){$('panel').innerHTML='<p class="note">Solving the first portfolio…</p>';return;}$('unit').style.display=tab==='fr'||tab==='sel'||tab==='mac'?'none':'';$('lvl').style.display=$('lvl-lab').style.display=lv?'':'none';
   if(lv){$('lvl').value=tab==='trades'?tlevel:plevel;$('lvl-lab').textContent=tab==='trades'?'Group by':'Level';}
   if(tab==='trades')renderTrades();else if(tab==='sel')renderSel();else if(tab==='mac')renderMac();else if(tab==='fr')renderFrontier();else if(tab==='expo')renderExpo();else renderPos(!!$('postbl'));tidyTip();}
-function render(){refresh();CB={};BW=mapBonds(U,R.w,rule()).bw;pruneSel();renderStrip();renderSummary();renderPrices();renderPanel();if(PATH&&$('sheet').open)renderSheet(true);tidyTip();}
+function render(){refresh();CB={};BW=mapNow();pruneSel();renderStrip();renderSummary();renderPrices();renderPanel();if(PATH&&$('sheet').open)renderSheet(true);tidyTip();}
 
 $('lvl').innerHTML=LEVELS.map(function(x){return '<option value="'+x[0]+'">'+x[1]+'</option>';}).join('');
 $('lvl').addEventListener('change',function(e){if(tab==='trades'){tlevel=e.target.value;showAll=false;}else plevel=e.target.value;renderPanel();});
@@ -1145,10 +1230,10 @@ function renderSheet(keep){var path=PATH,last=path[path.length-1],ids=idsOf(path
   sub.push(ids.length+' bond'+(ids.length===1?'':'s'));if(!oneC)sub.push(nCty+' countries');
   h+='<div class="hd"><div><h3 id="sh-title">'+title+'</h3><div class="foot" style="margin:2px 0 0">'+sub.join(' · ')+'</div></div><button class="x" data-close aria-label="Close">✕</button></div>';
   h+=lockCtl(ovState(ids));
-  var tiles=[stat('Active now',sg(s.W0-s.Wi)+'%','Today\'s market value weight minus the index\'s.'),stat('Active new',sg(s.W1-s.Wi)+'%','Proposed market value weight minus the index\'s.'),
+  var tiles=[stat(Wd('act')+' now',sg(s.W0-s.Wi)+'%',ABS()?'Today\'s market value weight.':'Today\'s market value weight minus the index\'s.'),stat(Wd('act')+' new',sg(s.W1-s.Wi)+'%',ABS()?'Proposed market value weight.':'Proposed market value weight minus the index\'s.'),
      stat('Net trade, % of NAV',s.nTr?sg(s.tr)+'%':'none','Buys minus sells as % of NAV.',s.sw?'':ud(s.tr)),stat('Net trade, $ mio',s.nTr?sgMio(s.tr):'none','Buys minus sells in millions of dollars.'+(s.nTr?' Buys $'+mio(usd(s.buy))+' mio, sells $'+mio(usd(s.sell))+' mio.':''),s.sw?'':ud(s.tr)),
      stat('Net trade, CTDTS',s.nTr?sg(s.trC,1):'none','Change in contribution to DTS: each trade\'s % of NAV × the bond\'s DTS.',ud(s.trC)),stat('Alpha contrib.',sg(s.ac,1)+' bp','Proposed active weight × expected return against the index, summed over the bonds.'),
-     stat('Exp. ret vs index',na(s.xr,function(v){return sg(v,1)+'%';}),'Index-weighted expected return of these bonds minus the index\'s expected return.'),stat('Bond trades',s.nTr+' of '+s.n,'Bonds traded, out of the bonds here.'+(s.nTr?' Buys $'+mio(usd(s.buy))+' mio, sells $'+mio(usd(s.sell))+' mio.':''))];
+     stat('Exp. ret '+Wd('vs'),na(s.xr,function(v){return sg(v,1)+'%';}),'Index-weighted expected return of these bonds minus the index\'s expected return.'),stat('Bond trades',s.nTr+' of '+s.n,'Bonds traded, out of the bonds here.'+(s.nTr?' Buys $'+mio(usd(s.buy))+' mio, sells $'+mio(usd(s.sell))+' mio.':''))];
   if(isCountry)tiles.push(stat('If it rallies',sg(M0.cb[c],0)+' → '+bp0(R.m.cb[c]),'Alpha gained or lost if this country alone lands in its bull case: today\'s portfolio → proposed.'),stat('If it sells off',sg(M0.ce[c],0)+' → '+bp0(R.m.ce[c]),'Alpha gained or lost if this country alone lands in its bear case: today\'s portfolio → proposed.'));
   h+=statsHTML(tiles);
   if(isCountry){var notes=[];R.rep.forEach(function(x){if(x.name!==CTRY[c][0])return;
@@ -1161,7 +1246,7 @@ function renderSheet(keep){var path=PATH,last=path[path.length-1],ids=idsOf(path
   h+='<div class="h4row"><h4>Position in every measure</h4></div>'+measTable(s);
   if(one){var b=B[bl[0]];
     h+='<div class="h4row"><h4>Return scenarios, 12 months'+info('The analyst\'s scenarios for this bucket with their probabilities; the expected return is their probability-weighted average. Below them are the outcomes the bull-case, bear-case and single-name limits can use; the ones in use are tagged.','About scenarios')+'</h4></div>'+scenRows(scenList(bl[0],1,b.mu))+
-       '<p class="foot">Expected '+f(b.mu,1)+'% ('+sg(b.mu-muB,1)+'% vs index). '+caseNote(bl[0])+' Spread volatility '+f(b.vol*100,0)+'% a year. Trading cost '+f(P.cost*b.tc,0)+' bp.</p>';}
+       '<p class="foot">Expected '+f(b.mu,1)+'% ('+sg(b.mu-muB,1)+'% '+Wd('vs')+'). '+caseNote(bl[0])+' Spread volatility '+f(b.vol*100,0)+'% a year. Trading cost '+f(P.cost*b.tc,0)+' bp.</p>';}
   if(!has.c){h+='<div class="h4row"><h4>Countries</h4>'+measSeg()+'</div>'+childRows(groups('country',ids))+'<p class="foot">Tap a country to go deeper. Each bar is the proposed position against the index and the ring is today\'s, in '+MEAS[measure].label+'.</p>';}
   else{var opts=[['bond','Bonds','List every bond here with its trade.']];
     if(last.t!=='s'){if(!has.sec&&bl.length>1)opts.push(['sec','By type','Split this into sovereign, quasi-sovereign and corporate bonds.']);if(!has.dur)opts.push(['dur','By duration','Split this into duration buckets.']);}
@@ -1177,15 +1262,15 @@ function bondSheet(k){var d=BD[k],bi=d.b,b=B[bi],s=seg([k]),t=bondTrade(k),sc=fu
   h+='<div class="h4row"><h4>Proposed trade and position</h4></div>'+statsHTML([
     stat('Trade, % of NAV',t===0?'none':sg(t)+'%','Proposed trade as % of NAV.',ud(t)),stat('Trade, $ mio',t===0?'none':sgMio(t),'Proposed trade in millions of dollars, at a portfolio size of $'+f(P.nav/1000,P.nav%1000?2:0)+' bn.',ud(t)),
     stat('Trade, CTDTS',t===0?'none':sg(t*d.dts,1),'The trade\'s contribution to DTS: % of NAV × DTS.',ud(t)),stat('Trading cost',f(c,0)+' bp'+(t!==0?' · $'+mio(Math.abs(usd(t))*c/1e4)+' mio':''),'Bid-ask cost for this bond, and the dollar cost of the proposed trade.'),
-    stat('Active now',sg(a0)+'%','Today\'s weight minus the index weight.'),stat('Active new',sg(a1)+'%','Proposed weight minus the index weight.'),
-    stat('Active CTDTS now',sg(a0*d.dts,1),'Today\'s CTDTS minus the index\'s.'),stat('Active CTDTS new',sg(a1*d.dts,1),'Proposed CTDTS minus the index\'s.')]);
+    stat(Wd('act')+' now',sg(a0)+'%',ABS()?'Today\'s weight.':'Today\'s weight minus the index weight.'),stat(Wd('act')+' new',sg(a1)+'%',ABS()?'Proposed weight.':'Proposed weight minus the index weight.'),
+    stat(Wd('act')+' CTDTS now',sg(a0*d.dts,1),'Today\'s CTDTS minus the index\'s.'),stat(Wd('act')+' CTDTS new',sg(a1*d.dts,1),'Proposed CTDTS minus the index\'s.')]);
   h+=limitCard(bondBand(k));
   h+='<div class="h4row"><h4>Analytics</h4></div>'+statsHTML([
     stat('Price',f(d.price,1)),stat('Yield',f(d.yld,2)+'%'),stat('Spread',f(d.spread,0)+' bp'),stat('Spread volatility',f(b.vol*100,0)+'%','Standard deviation of the relative spread change over a year, from the risk model.'),
     stat('Duration',f(d.dur,1),'Modified duration in years.'),stat('Spread duration',f(d.sd,1),'Sensitivity of the price to the spread, in years.'),stat('DTS',num(d.dts*100),'Spread duration × spread in bp.'),stat('Duration bucket',DURB[d.db],'The duration bucket this bond falls in.')]);
   h+='<div class="h4row"><h4>Expected return, 12 months</h4></div>'+statsHTML([
     stat('Expected return',f(d.mu,1)+'%','Probability-weighted average of the scenario returns.'),stat('vs index',sg(d.mu-muB,1)+'%','Expected return minus the index\'s ('+f(muB,1)+'%).'),stat('vs cash',sg(d.mu-P.sofr,1)+'%','Expected return minus SOFR ('+P.sofr+'%).'),stat('Alpha contrib.',sg(a1*(d.mu-muB),1)+' bp','Proposed active weight × expected return against the index.'),
-    stat('Bull case',sg(bull,1)+'%','Return in the bull case the limits use.'),stat('Bull vs index',sg(bull-CTX.benchBull,1)+'%','Bull-case return minus the index\'s bull-case return ('+sg(CTX.benchBull,1)+'%).'),stat('Bear case',sg(bear,1)+'%','Return in the bear case the limits use.'),stat('Bear vs index',sg(bear-CTX.benchBear,1)+'%','Bear-case return minus the index\'s bear-case return ('+sg(CTX.benchBear,1)+'%).')]);
+    stat('Bull case',sg(bull,1)+'%','Return in the bull case the limits use.'),(ABS()?stat('Bull vs cash',sg(bull-P.sofr,1)+'%','Bull-case return minus SOFR.'):stat('Bull vs index',sg(bull-CTX.benchBull,1)+'%','Bull-case return minus the index\'s bull-case return ('+sg(CTX.benchBull,1)+'%).')),stat('Bear case',sg(bear,1)+'%','Return in the bear case the limits use.'),(ABS()?stat('Bear vs cash',sg(bear-P.sofr,1)+'%','Bear-case return minus SOFR.'):stat('Bear vs index',sg(bear-CTX.benchBear,1)+'%','Bear-case return minus the index\'s bear-case return ('+sg(CTX.benchBear,1)+'%).'))]);
   h+='<div class="h4row"><h4>Return scenarios'+info('The scenarios of this bond\'s bucket applied to the bond: each scenario\'s spread move is scaled by the bond\'s DTS relative to its bucket. Below them are the outcomes the bull-case, bear-case and single-name limits can use; the ones in use are tagged.','About scenarios')+'</h4></div>'+scenRows(scenList(bi,d.m,d.mu,d.scen))+'<p class="foot">'+caseNote(bi)+'</p>';
   h+='<div class="h4row"><h4>Position in every measure</h4></div>'+measTable(s);
   h+='<p class="foot">The optimizer sets the weight of this bond\'s bucket ('+esc(b.country)+' '+SECN[b.sec].toLowerCase()+'). Buys then go to the bucket\'s bonds with the highest expected return, up to +1% active each, and sells come from the lowest first'+(minOn()?'. No trade below '+P.minCT+' CTDTS or $'+P.minUSD+' mio is opened':'')+'.</p>';
@@ -1227,8 +1312,26 @@ $('datafile').addEventListener('change',function(e){var fl=e.target.files&&e.tar
     $('dataerr').innerHTML='<div class="alert" role="alert">'+esc(msg)+'</div>';};
   rd.readAsText(fl);});
 $('datamock').addEventListener('click',function(){try{sessionStorage.removeItem(DKEY);}catch(e){}location.reload();});
-syncControls();renderOverrides();
-$('kpis').innerHTML=['Exp. alpha','Track. error','Beta','Turnover'].map(function(l){return '<div class="kpi"><div class="l">'+l+'</div><div class="v">–</div><div class="d">&nbsp;</div></div>';}).join('');
+/* switching portfolio: each one keeps its own limits, overrides and selection while you look at another */
+var STATE={};
+function relabel(){$('h-lim').textContent=Wd('lim');$('basis-l').textContent=U.kind==='hedge'?'Net position limits in':U.kind==='long'?'Position limits in':'Active position limits in';$('k-te-l').textContent='Keep '+Wd('teL').toLowerCase()+' unchanged';
+  var rb=$('unit').querySelector('[data-u=ratio]');rb.hidden=ABS();if(ABS()&&measure==='ratio'){measure='mv';press('unit','u','mv');}
+  press('ports','id',U.id);subText();}
+function skeleton(){$('kpis').innerHTML=[Wd('alpha'),Wd('te'),'Beta','Turnover'].map(function(l){return '<div class="kpi"><div class="l">'+l+'</div><div class="v">–</div><div class="d">&nbsp;</div></div>';}).join('');
+  $('sum').innerHTML='<tbody><tr><td>Solving…</td></tr></tbody>';$('prices').innerHTML='';$('price-cap').textContent='';$('forced').innerHTML='';$('alert').innerHTML='';}
+function switchPort(id){if(id===U.id||!DUS[id])return;
+  STATE[U.id]={P:P,LOCK:LOCK,FROZ:FROZ,KEEP:KEEP,SAVE:SAVE,DES:DES,DESC:DESC,FR:FR};
+  if($('sheet').open)closeSheet();
+  U=DUS[id];BD=U.bonds;var st=STATE[id];
+  if(st){P=st.P;LOCK=st.LOCK;FROZ=st.FROZ;KEEP=st.KEEP;SAVE=st.SAVE;DES=st.DES;DESC=st.DESC;FR=st.FR;}
+  else{P=freshP(SPEC[id]);LOCK={};FROZ={};KEEP={te:false,beta:false};SAVE={};DES={};DESC={};FR={key:'',pts:[],done:false};}
+  setSL(U.kind);STEP=Object.assign({},STEP0,STEPX[U.kind]||{});PRE=PREK[U.kind];
+  R=null;G=null;GD=false;BW=null;
+  buildSliders();relabel();syncControls();renderOverrides();skeleton();refresh();renderPanel();run();}
+$('ports').innerHTML=PORTS.map(function(s){return '<button data-id="'+esc(s.id)+'" aria-pressed="false" data-tip="'+esc(PDESC[s.kind])+'">'+esc(s.name)+'</button>';}).join('');
+$('ports').addEventListener('click',function(e){var b=e.target.closest('button');if(b)switchPort(b.dataset.id);});
+relabel();syncControls();renderOverrides();
+$('kpis').innerHTML=[Wd('alpha'),Wd('te'),'Beta','Turnover'].map(function(l){return '<div class="kpi"><div class="l">'+l+'</div><div class="v">–</div><div class="d">&nbsp;</div></div>';}).join('');
 $('sum').innerHTML='<tbody><tr><td>Solving the first portfolio…</td></tr></tbody>';
 renderPanel();
 run();

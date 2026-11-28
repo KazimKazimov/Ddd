@@ -25,6 +25,11 @@ Last updated 13 November 2026.
 - **Overrides.** Free, Hold and Exclude at bond level and at every aggregate level.
 - **Sell small positions.** An option to sell country exposure below a threshold in market value % or CTDTS.
 - **Real data** arrives as an export from MATLAB or Python.
+- **Three portfolios to switch between:** the index-relative fund, a long-only absolute-return fund, and a hedge fund.
+- **Long-only absolute return** is measured against cash: return over SOFR, risk as total volatility.
+- **Hedge fund** is absolute return, long and short, with gross leverage (longs + shorts) at most 100% of NAV.
+- **Funding.** A long is financed at SOFR + 50 bp, a short earns SOFR − 50 bp, unused capital earns SOFR. The spread is editable.
+- **Best trades** account for transaction costs in every portfolio and for funding in the hedge fund.
 
 ## Assumptions made while building, not yet confirmed
 
@@ -42,6 +47,9 @@ Last updated 13 November 2026.
 - **Macro factors chosen:** US 10y yield, US dollar, risk aversion (VIX), oil, industrial metals, global growth (PMI), China growth. Sensitivities in the mock data are invented. US yields work mainly through duration, the other factors through spreads.
 - **Excluding one bond** lets the optimizer buy other bonds in the same bucket.
 - **Trading cost** is a base cost in bp scaled by rating and type, unless the data file gives a cost per bond.
+- **Hedge fund limits added beyond what was asked:** a net exposure band (−20% to +60% by default) and a country gross limit (12% by default), so offsetting long and short pairs inside one country stay a sensible size.
+- **Default limits for the new portfolios** (volatility 600 bp long only, 450 bp hedge fund; country 10% and ±6%; beta 0.6–1.2 and −0.3–0.5; macro limits ±1000 and ±400 bp) are placeholders.
+- **The demo portfolios** are generated from the universe; real ones come from the data file's `portfolios` list.
 
 ## Open items
 

@@ -7,6 +7,10 @@ All of this is in `src/page.html`. Hover over any control, number or chart for a
 - **Data badge.** Says whether the page runs on the mock universe or on a loaded file.
 - **Load a data file.** Loads a JSON file for this browser tab. **Back to mock data** drops it.
 
+## Portfolio switcher
+
+Under the title, one button per portfolio. Each portfolio keeps its own limits, overrides and selection while you look at another. The labels follow the kind: an index portfolio shows alpha, tracking error and active positions; an absolute-return portfolio shows return over SOFR, volatility and positions; the hedge fund adds gross leverage, net exposure, a country gross limit and the funding spread.
+
 ## Top strip
 
 Expected alpha, tracking error, beta and turnover of the proposal, each against its limit. It stays visible while you scroll.
@@ -16,7 +20,7 @@ Expected alpha, tracking error, beta and turnover of the proposal, each against 
 | Section | Controls |
 |---|---|
 | Presets | Cautious, Balanced, Bold. |
-| Portfolio | Size in $ bn, and the cash rate (SOFR). |
+| Portfolio | Size in $ bn, the cash rate (SOFR), and for the hedge fund the funding spread (default 50 bp). |
 | Risk, positions and scenarios | Basis for active limits (market value % or CTDTS). Sliders: tracking error, turnover, beta minimum and maximum, country, region, quality and type active limits, cash minimum and maximum, bull-case and bear-case alpha floors, single-name cap, trading cost. |
 | Keep unchanged | Tick boxes to hold tracking error and beta at today's level. |
 | Bull and bear move | Where it applies (missing scenarios only, or every bond). Size as standard deviations or a percentile. Distribution from the bond itself, its country, or its rating. |

@@ -39,14 +39,16 @@ function invNorm(q){var a=[-39.69683028665376,220.9460984245205,-275.92851044696
   if(q>1-0.02425){x=Math.sqrt(-2*Math.log(1-q));return -(((((c[0]*x+c[1])*x+c[2])*x+c[3])*x+c[4])*x+c[5])/((((d[0]*x+d[1])*x+d[2])*x+d[3])*x+1);}
   x=q-0.5;r=x*x;return (((((a[0]*r+a[1])*r+a[2])*r+a[3])*r+a[4])*r+a[5])*x/(((((b[0]*r+b[1])*r+b[2])*r+b[3])*r+b[4])*r+1);}
 function shocks(U,p){var n=U.n,B=U.B,src=p.caseSrc||'own',vol=new Float64Array(n),tg=new Float64Array(n),wd=new Float64Array(n),i,acc={},wt={};
-  if(src!=='own'){for(i=0;i<n;i++){var key=src==='country'?B[i].c:B[i].q;acc[key]=(acc[key]||0)+U.wb[i]*B[i].vol;wt[key]=(wt[key]||0)+U.wb[i];}}
+  if(src!=='own'){for(i=0;i<n;i++){var key=src==='country'?B[i].c:B[i].q;var wq=(U.wIdx||U.wb)[i];acc[key]=(acc[key]||0)+wq*B[i].vol;wt[key]=(wt[key]||0)+wq;}}
   var pct=p.caseShock==='pct',K=p.caseK==null?2:p.caseK,z=pct?invNorm(Math.min(0.999,Math.max(0.5,(p.casePct==null?95:p.casePct)/100))):0;
   for(i=0;i<n;i++){var ky=src==='country'?B[i].c:B[i].q,s=src==='own'||!(wt[ky]>0)?B[i].vol:acc[ky]/wt[ky];vol[i]=s;
     if(pct){wd[i]=Math.exp(z*s-s*s/2)-1;tg[i]=Math.max(0,1-Math.exp(-z*s-s*s/2));}else{tg[i]=Math.min(K*s,0.9);wd[i]=K*s;}}
   return {tg:tg,wd:wd,vol:vol};}
 function cases(U,p){var n=U.n,B=U.B,bull=new Float64Array(n),bear=new Float64Array(n),sh=shocks(U,p),all=p.caseMode==='all',bb=0,be=0,i;
-  for(i=0;i<n;i++){var b=B[i],up=b.base+sh.tg[i]*b.dts,dn=b.base-sh.wd[i]*b.dts;
+  for(i=0;i<n;i++){var b=B[i];if(b.sg<0)continue;var up=b.base+sh.tg[i]*b.dts,dn=b.base-sh.wd[i]*b.dts;
     bull[i]=all||!b.hasUp?up:b.bullS;bear[i]=all||!b.hasDn?dn:b.bearS;bb+=U.wb[i]*bull[i]/100;be+=U.wb[i]*bear[i]/100;}
+  // a short instrument gains when its bond loses: its outcome mirrors the long one (both carry the funding spread)
+  for(i=0;i<n;i++)if(B[i].sg<0){var t=B[i].twin,mm=2*U.s0-2*U.fund;bull[i]=mm-bull[t];bear[i]=mm-bear[t];}
   return {bull:bull,bear:bear,benchBull:bb,benchBear:be};}
 
 function buildUniverse(seed){
@@ -118,7 +120,7 @@ function buildUniverse(seed){
   var U0={n:n,B:B,wb:wb,w0:w0,Q:Q,g:g,L:chol(Q,n),benchDts:bd,benchRet:bRet,bonds:bonds,bondsOf:bondsOf};macroSens(U0);return U0;
 }
 /* Smallest trade allowed in a bond, in % of NAV: it must be at least minCT of CTDTS and at least minUSD (mio). */
-function minPct(dts,rule){return Math.max(rule.minCT/dts,rule.minUSD/rule.nav*100);}
+function minPct(dts,rule){return Math.max(rule.minCT/Math.abs(dts),rule.minUSD/rule.nav*100);}
 /* Map bucket weights to bonds. Buys go to the bonds with the highest expected return, up to +1% active each, any remainder
    to the bonds already bought; sells come from the lowest expected return first. With a minimum trade size, no piece smaller
    than the minimum is opened. Bond trades always add up to the bucket trade. Returns the bond weights and the buckets whose
@@ -157,8 +159,8 @@ function mapBonds(U,w,rule){var bd=U.bonds,out=new Float64Array(bd.length),bad=[
 function checkMin(U,bw,bad,rule){var bd=U.bonds,vb={},vc=[],k,c,nc=CTRY.length,net=new Float64Array(nc),netC=new Float64Array(nc),buy=new Float64Array(nc),sell=new Float64Array(nc);
   if(!rule||!(rule.minCT>0||rule.minUSD>0))return {b:[],c:[]};
   var mc=Math.max(rule.minCT,1e-9),mu=Math.max(rule.minUSD,1e-9);
-  for(k=0;k<bd.length;k++){var t=bw[k]-bd[k].w0;if(Math.abs(t)<0.004)continue;c=bd[k].c;net[c]+=t;netC[c]+=t*bd[k].dts;if(t>0)buy[c]+=t;else sell[c]-=t;
-    var sc=Math.min(Math.abs(t)*bd[k].dts/mc,Math.abs(t)/100*rule.nav/mu);
+  for(k=0;k<bd.length;k++){var t=bw[k]-bd[k].w0;if(Math.abs(t)<0.004)continue;c=bd[k].c;var te=t*(bd[k].sg||1);net[c]+=te;netC[c]+=t*bd[k].dts;if(te>0)buy[c]+=te;else sell[c]-=te;
+    var sc=Math.min(Math.abs(t*bd[k].dts)/mc,Math.abs(t)/100*rule.nav/mu);
     if(sc<1-1e-6){var i=bd[k].b;if(vb[i]==null||sc<vb[i])vb[i]=sc;}}
   bad.forEach(function(i){if(vb[i]==null)vb[i]=0.5;});
   for(c=0;c<nc;c++){if(Math.abs(net[c])<0.01)continue;
@@ -281,11 +283,11 @@ function macroSens(U){var r=rng32(4242),n=U.n,B=U.B,BD=U.bonds,nf=MACN.length,OI
     for(j=0;j<nf;j++)acc[j]=ws>0?acc[j]/ws:0;mr.push(acc);}
   U.MR=out;U.mr=mr;}
 function metrics(U,w,ctx){var n=U.n,B=U.B,i,j,sofr=ctx.sofr,bu=ctx.bull,be=ctx.bear,sum=0,beta=0,dtsP=0,te2=0,alpha=0,bull=0,bear=0,a=new Float64Array(n),nc=CTRY.length,cb=new Float64Array(nc),ce=new Float64Array(nc);
-  for(i=0;i<n;i++){var b=B[i],ai=w[i]-U.wb[i];a[i]=ai;sum+=w[i];beta+=U.g[i]*w[i];dtsP+=w[i]*b.dts;
+  var netx=0;for(i=0;i<n;i++){var b=B[i],ai=w[i]-U.wb[i];a[i]=ai;sum+=w[i];netx+=(b.sg||1)*w[i];beta+=U.g[i]*w[i];dtsP+=w[i]*b.dts;
     alpha+=ai*(b.mu-sofr);bull+=ai*(bu[i]-sofr);bear+=ai*(be[i]-sofr);cb[b.c]+=ai*(bu[i]-b.mu);ce[b.c]+=ai*(be[i]-b.mu);}
   for(i=0;i<n;i++){var t=0,o=i*n;for(j=0;j<n;j++)t+=U.Q[o+j]*a[j];te2+=t*a[i];}
   var worst={v:0,c:-1,up:true};for(i=0;i<nc;i++){if(cb[i]<worst.v)worst={v:cb[i],c:i,up:true};if(ce[i]<worst.v)worst={v:ce[i],c:i,up:false};}
-  return {alpha:alpha,te:Math.sqrt(Math.max(te2,0))*100,beta:beta,cash:100-sum,dts:dtsP,adts:dtsP-U.benchDts*100,ratio:dtsP/(U.benchDts*100),bull:bull,bear:bear,name:worst,cb:cb,ce:ce};}
+  return {gross:sum,netx:netx,alpha:alpha,te:Math.sqrt(Math.max(te2,0))*100,beta:beta,cash:100-sum,dts:dtsP,adts:dtsP-U.benchDts*100,ratio:dtsP/(U.benchDts*100),bull:bull,bear:bear,name:worst,cb:cb,ce:ce};}
 
 /* ---- Problem set-up.  Variables are buy and sell (% of NAV) for the free buckets only: held and excluded buckets are
         fixed trades and drop out, which keeps the pruned problems small. Everything except the tracking-error cap is fixed
@@ -311,9 +313,12 @@ function prepare(U,p,rowsOnly){
     rw.id='g'+rep.length;rep.push(rw);if(fi.length)rows.push(rw);}
   // concentration limits: active market value %, or active CTDTS as % of index DTS
   function addGroup(key,cnt,lim,kind,skey,names){for(var g=0;g<cnt;g++){var idx=[],coef=[];
-    for(var q=0;q<n;q++)if(B[q][key]===g){idx.push(q);coef.push(ct?B[q].dts/Db:1);}
+    for(var q=0;q<n;q++)if(B[q][key]===g){idx.push(q);coef.push(ct?B[q].dts/Db:(B[q].sg||1));}
     if(idx.length)addRow(idx,coef,-lim,lim,{kind:kind,key:skey,name:names(g),lim:lim});}}
   addGroup('c',CTRY.length,p.country,'Country','country',function(x){return CTRY[x][0];});
+  // hedge fund: longs plus shorts in one country, so offsetting pairs inside a country stay a sensible size
+  if(U.kind==='hedge'&&p.cgross!=null)for(var cg=0;cg<CTRY.length;cg++){var gi=[],gc=[];for(i=0;i<n;i++)if(B[i].c===cg){gi.push(i);gc.push(1);}
+    if(gi.length)addRow(gi,gc,-1e9,p.cgross,{kind:'CountryGross',key:'cgross',name:CTRY[cg][0],lim:p.cgross});}
   addGroup('reg',REG.length,p.region,'Region','region',function(x){return REG[x];});
   addGroup('q',QUAL.length,p.quality,'Quality','quality',function(x){return QUAL[x];});
   addGroup('sec',SEC.length,p.sector,'Sector','sector',function(x){return SEC[x];});
@@ -335,10 +340,12 @@ function prepare(U,p,rowsOnly){
     rows.push({fi:all,fc:gco,l:(p.betaMin-b0)*100,u:(p.betaMax-b0)*100,abs:false,kind:'Beta',id:'Beta'});
     rows.push({fi:all,fc:ones,l:-1e9,u:2*p.turnover-tfix,abs:true,kind:'Turnover',id:'Turnover'});
     rows.push({fi:all,fc:uco,l:p.bull/100-bull0,u:1e9,abs:false,kind:'Bull',id:'Bull'});   // alpha if every bucket lands in its bull case
-    rows.push({fi:all,fc:dco,l:p.bear/100-bear0,u:1e9,abs:false,kind:'Bear',id:'Bear'});}  // alpha if every bucket lands in its bear case
+    rows.push({fi:all,fc:dco,l:p.bear/100-bear0,u:1e9,abs:false,kind:'Bear',id:'Bear'});   // alpha if every bucket lands in its bear case
+    if(U.kind==='hedge'&&p.netMin!=null){var sgc=[],nt0=0;for(j=0;j<nf;j++)sgc.push(B[F[j]].sg||1);for(i=0;i<n;i++)nt0+=(B[i].sg||1)*wf[i];
+      rows.push({fi:all,fc:sgc,l:p.netMin-nt0,u:p.netMax-nt0,abs:false,kind:'Net',id:'Net'});}}  // net exposure, longs minus shorts  // alpha if every bucket lands in its bear case
   // country-neutral rows, switched on when the minimum trade size turns a small net country trade into a pure switch:
   // the net market value traded in that country is then held at zero
-  for(var cN in neu){var nx=[],no=[],fixc=0;for(i=0;i<n;i++)if(B[i].c===+cN){if(pos[i]<0)fixc+=tf[i];else{nx.push(pos[i]);no.push(1);}}
+  for(var cN in neu){var nx=[],no=[],fixc=0;for(i=0;i<n;i++)if(B[i].c===+cN){if(pos[i]<0)fixc+=tf[i]*(B[i].sg||1);else{nx.push(pos[i]);no.push(B[i].sg||1);}}
     if(nx.length)rows.push({fi:nx,fc:no,l:-fixc,u:-fixc,abs:false,kind:'Neutral',c:+cN,id:'N'+cN});}
   var mg=rows.length;
   for(k=0;k<mg;k++){var rw=rows[k],nn=0,ni=0;rw.yk=k;for(a=0;a<rw.fc.length;a++){nn+=rw.fc[a]*rw.fc[a];ni=Math.max(ni,Math.abs(rw.fc[a]));}
@@ -430,6 +437,7 @@ function finish(U,p,pb,sol,teBp,light){
   var eb=chk('beta','Beta','Beta',mt.beta,p.betaMin,p.betaMax,'',0.004);eb.key=eb.st==='min'?'betaMin':'betaMax';
   var ec=chk('cash','Cash','Cash',mt.cash,p.cashMin,p.cashMax,'%',0.03);ec.key=ec.st==='max'?'cashMax':'cashMin';
   chk('turnover','Turnover','Turnover',mt.turnover,0,p.turnover,'%',0.05);
+  if(U.kind==='hedge'&&p.netMin!=null){var en=chk('net','Net','Net exposure',mt.netx,p.netMin,p.netMax,'%',0.03);en.key=en.st==='min'?'netMin':'netMax';}
   chk('bull','Bull','Bull-case alpha',mt.bull,p.bull,1e9,'bp',0.6);
   chk('bear','Bear','Bear-case alpha',mt.bear,p.bear,1e9,'bp',0.6);
   // prices: gain in alpha (as % of NAV) per unit of each limit, from the duals
@@ -443,6 +451,7 @@ function finish(U,p,pb,sol,teBp,light){
   for(k=0;k<mg;k++){var rw=pb.rows[k],yv=y[N+k],v=Math.abs(yv)*rw.sc*qs/100;
     if(rw.kind==='Cash')price[yv>0?'cashMin':'cashMax']=v;        // per 1% of cash
     else if(rw.kind==='Beta')price[yv>0?'betaMax':'betaMin']=v;   // per 0.01 of beta
+    else if(rw.kind==='Net')price[yv>0?'netMax':'netMin']=v;      // per 1% of net exposure
     else if(rw.kind==='Turnover')price.turnover=2*v;              // per 1% one-way turnover
     else if(rw.kind==='Bull')price.bull=v/100;                    // per bp of the bull-case floor
     else if(rw.kind==='Bear')price.bear=v/100;}                   // per bp of the bear-case floor
@@ -518,7 +527,7 @@ function sellSmall(U,p,run){var o=run(p),sm=p.small,sold=[];
   if(sm&&sm.on&&sm.val>0){var locks={},x,round,fz=p.frozen||{};for(x in (p.locks||{}))locks[x]=p.locks[x];
     for(round=0;round<4;round++){var hold=new Float64Array(CTRY.length),ok=[],add=[],i,c;
       for(c=0;c<CTRY.length;c++)ok.push(true);
-      for(i=0;i<U.n;i++){c=U.B[i].c;hold[c]+=sm.unit==='ct'?o.r.w[i]*U.B[i].dts:o.r.w[i];if(locks[i]===1)ok[c]=false;U.bondsOf[i].forEach(function(k){if(fz[k]===1)ok[c]=false;});}
+      for(i=0;i<U.n;i++){c=U.B[i].c;hold[c]+=sm.unit==='ct'?o.r.w[i]*Math.abs(U.B[i].dts):o.r.w[i];if(locks[i]===1)ok[c]=false;U.bondsOf[i].forEach(function(k){if(fz[k]===1)ok[c]=false;});}
       for(c=0;c<CTRY.length;c++)if(ok[c]&&hold[c]>1e-6&&hold[c]<sm.val-1e-9)add.push(c);
       if(!add.length)break;
       add.forEach(function(cc){sold.push(cc);for(var q=0;q<U.n;q++)if(U.B[q].c===cc)locks[q]=2;});
@@ -528,9 +537,74 @@ function solve(U,p){var t0=Date.now(),o=sellSmall(U,p,function(q){return solveMi
 
 /* ---- Session: one answer per request, then the gain from loosening each binding limit and the efficient frontier, in small
         steps so that a new request can cut in. ---- */
+/* ---- Portfolios.  Three kinds share one bond universe:
+        index  managed against the index (the original tool);
+        long   absolute return, long only: managed against cash, so "alpha" is the return over SOFR and "tracking error" is
+               total volatility; the index is kept only for beta and for the DTS scale;
+        hedge  absolute return, long and short, gross exposure capped. It is solved as a long-only book over twice the buckets:
+               a long and a short instrument for each. Longs are financed at SOFR + spread, shorts earn SOFR - spread and
+               capital earns SOFR, so a long instrument returns r - spread and a short one 2 SOFR - spread - r over the year,
+               and gross exposure is the instruments' total weight (cash = 100 - gross). ---- */
+function portU(base,spec,p){var n=base.n,K=base.bonds.length,i,j,k,bw=spec.w0b;
+  function sumW(bonds,m){var w=new Float64Array(m);bonds.forEach(function(d){w[d.b]+=d.w0;});return w;}
+  if(spec.kind==='index'){if(!bw)return base;var bi=base.bonds.map(function(d,q){return Object.assign({},d,{w0:Math.max(0,bw[q])});});
+    return Object.assign({},base,{bonds:bi,w0:sumW(bi,n),kind:'index'});}
+  if(spec.kind==='long'){var bl=base.bonds.map(function(d,q){return Object.assign({},d,{wb:0,w0:Math.max(0,bw[q])});});
+    return Object.assign({},base,{kind:'long',wb:new Float64Array(n),wIdx:base.wb,bonds:bl,w0:sumW(bl,n),benchRet:p.sofr});}
+  var s0=p.sofr||0,f=(p.fund==null?50:p.fund)/100,n2=2*n,B2=[],bonds2=[],bondsOf2=[],m=function(x){return 2*s0-f-x;};
+  for(i=0;i<n;i++){var b=base.B[i];B2.push(Object.assign({},b,{mu:b.mu-f,base:b.base-f,bullS:b.bullS-f,bearS:b.bearS-f,sg:1,twin:n+i,
+    scen:b.scen.map(function(x){return {name:x.name,p:x.p,k:x.k,r:x.r-f};})}));}
+  for(i=0;i<n;i++){var c=base.B[i];B2.push(Object.assign({},c,{id:c.id+'-S',mu:m(c.mu),base:m(c.base),bullS:m(c.bearS),bearS:m(c.bullS),dts:-c.dts,sg:-1,twin:i,hasUp:c.hasDn,hasDn:c.hasUp,
+    scen:c.scen.map(function(x){return {name:x.name,p:x.p,k:-x.k,r:m(x.r)};})}));}
+  base.bonds.forEach(function(d,q){bonds2.push(Object.assign({},d,{wb:0,w0:Math.max(0,bw[q]),mu:d.mu-f,sg:1}));});
+  base.bonds.forEach(function(d,q){bonds2.push(Object.assign({},d,{b:d.b+n,wb:0,w0:Math.max(0,-bw[q]),mu:m(d.mu),dts:-d.dts,sg:-1}));});
+  base.bondsOf.forEach(function(ids){bondsOf2.push(ids.slice());});base.bondsOf.forEach(function(ids){bondsOf2.push(ids.map(function(x){return x+K;}));});
+  var Q2=new Float64Array(n2*n2),L2=new Float64Array(n2*n2),g2=new Float64Array(n2),wI=new Float64Array(n2),mr2=[],MR2=[];
+  for(i=0;i<n2;i++){var si=i<n?1:-1,ii=i%n;g2[i]=si*base.g[ii];if(i<n)wI[i]=base.wb[i];
+    for(j=0;j<n2;j++){var sj=j<n?1:-1;Q2[i*n2+j]=si*sj*base.Q[ii*n+(j%n)];}}
+  for(i=0;i<n;i++)for(j=0;j<=i;j++){L2[i*n2+j]=base.L[i*n+j];L2[(i+n)*n2+j]=-base.L[i*n+j];}
+  base.mr.forEach(function(r){mr2.push(r);});base.mr.forEach(function(r){mr2.push(Array.prototype.map.call(r,function(v){return -v;}));});
+  base.MR.forEach(function(r){MR2.push(r);});base.MR.forEach(function(r){MR2.push(r.map(function(v){return -v;}));});
+  return {n:n2,B:B2,wb:new Float64Array(n2),wIdx:wI,w0:sumW(bonds2,n2),Q:Q2,g:g2,L:L2,benchDts:base.benchDts,benchRet:s0,bonds:bonds2,bondsOf:bondsOf2,
+    mr:mr2,MR:MR2,kind:'hedge',fund:f,s0:s0,nBase:n,kBase:K,real:base.real,meta:base.meta};}
+/* Turn a hedge-fund solution over long and short instruments back into net positions on the original buckets and bonds. */
+function netOf(U,w){if(U.kind!=='hedge')return w;var n=U.nBase,o=new Float64Array(n);for(var i=0;i<n;i++)o[i]=w[i]-w[n+i];return o;}
+function netBonds(U,bw){if(U.kind!=='hedge')return bw;var K=U.kBase,o=new Float64Array(K);for(var k=0;k<K;k++)o[k]=bw[k]-bw[K+k];return o;}
+/* Requests name the portfolio and use the original bucket and bond numbers; for the hedge fund they are translated here. */
+function portParams(U,p){if(U.kind!=='hedge')return p;var q={},x,n=U.nBase,K=U.kBase;for(x in p)q[x]=p[x];
+  q.locks={};for(x in (p.locks||{})){q.locks[x]=p.locks[x];q.locks[+x+n]=p.locks[x];}
+  q.frozen={};for(x in (p.frozen||{})){q.frozen[x]=p.frozen[x];q.frozen[+x+K]=p.frozen[x];}
+  q.cashMin=100-(p.gross==null?100:p.gross);q.cashMax=100;return q;}
+/* The demo portfolios used when the data file brings none: a long-only absolute-return book and a long/short book.
+   Weights are bond weights, % of NAV; negative is short. */
+function demoPorts(base){var n=base.n,K=base.bonds.length,r=rng32(9091),i,k,lo=new Float64Array(n),hf=new Float64Array(n),t=0;
+  for(i=0;i<n;i++){var b=base.B[i],ex=(b.mu-base.benchRet)/Math.max(1,b.vol*b.dts);lo[i]=r()<0.3?0:base.wb[i]*Math.exp(0.6*gauss(r)+0.8*ex);t+=lo[i];}
+  for(i=0;i<n;i++)lo[i]*=95/t;
+  var sc=[];for(i=0;i<n;i++){var c=base.B[i];sc.push({i:i,s:(c.mu-base.benchRet)/Math.max(1,c.vol*c.dts)+0.25*gauss(r)});}
+  sc.sort(function(a,b){return b.s-a.s;});
+  var L=sc.slice(0,22),S=sc.slice(-14),tl=0,ts=0;L.forEach(function(x){x.v=0.5+r();tl+=x.v;});S.forEach(function(x){x.v=0.5+r();ts+=x.v;});
+  L.forEach(function(x){hf[x.i]=50*x.v/tl;});S.forEach(function(x){hf[x.i]=-22*x.v/ts;});
+  function toBonds(wbk,spread){var o=new Float64Array(K);for(i=0;i<n;i++){var ids=base.bondsOf[i];if(!wbk[i])continue;
+    if(spread){var ss=0;ids.forEach(function(x){ss+=base.bonds[x].share;});ids.forEach(function(x){o[x]=wbk[i]*base.bonds[x].share/ss;});}
+    else{var top=ids.slice().sort(function(a,b){return base.bonds[b].share-base.bonds[a].share;});o[top[0]]=wbk[i]*(top.length>1?0.65:1);if(top.length>1)o[top[1]]=wbk[i]*0.35;}}return o;}
+  return [{id:'index',name:'EM Debt vs index',kind:'index'},{id:'long',name:'EM Debt Absolute Return',kind:'long',w0b:toBonds(lo,true)},{id:'hedge',name:'EM Credit Long/Short',kind:'hedge',w0b:toBonds(hf,false)}];}
+/* Portfolios named in a data file: [{id, name, type: index|long|hedge, weights: {bond id: % of NAV, negative = short}}] */
+function filePorts(base,D){if(!D||!Array.isArray(D.portfolios)||!D.portfolios.length)return demoPorts(base);
+  var pos={};base.bonds.forEach(function(d,k){pos[d.id]=k;pos[d.name]=k;});
+  var out=[{id:'index',name:(D.meta&&D.meta.portfolioName)||'Portfolio vs index',kind:'index'}];
+  D.portfolios.forEach(function(x,ix){var kind=x.type==='hedge'?'hedge':x.type==='long'?'long':'index',w=new Float64Array(base.bonds.length);
+    for(var id in (x.weights||{})){if(!(id in pos))throw new Error('Data file: portfolio "'+(x.name||ix)+'" holds unknown bond "'+id+'"');w[pos[id]]=x.weights[id];}
+    out.push({id:x.id||('p'+ix),name:x.name||('Portfolio '+(ix+2)),kind:kind,w0b:w});});
+  return out;}
+/* One solver session per portfolio (and, for the hedge fund, per SOFR and funding spread, which are built into its instruments). */
+function makeMulti(base,ports,post){var cache={},byId={};ports.forEach(function(x){byId[x.id]=x;});
+  return {request:function(id,p,needFr){var spec=byId[p.port]||ports[0],key=spec.id+(spec.kind==='hedge'?'|'+p.sofr+'|'+p.fund:''),e=cache[key];
+    if(!e){var U=portU(base,spec,p);e=cache[key]={U:U,S:makeSession(U,post)};}
+    e.S.request(id,portParams(e.U,p),needFr);}};}
+
 var GRID=[20,30,40,50,60,70,80,90,100,110,120,130,140,150,160,180,200,220,240,260,280,300];
 function makeSession(U,post){var gen=0,last=null,lastP=null,inc=null;
-  var NUM=['casePct','te','turnover','betaMin','betaMax','country','region','quality','sector','cashMin','cashMax','bull','bear','name','cost','sofr','caseK','minCT','minUSD','nav'];
+  var NUM=['cgross','netMin','netMax','gross','fund','casePct','te','turnover','betaMin','betaMax','country','region','quality','sector','cashMin','cashMax','bull','bear','name','cost','sofr','caseK','minCT','minUSD','nav'];
   function tolOf(t){return Math.max(0.6,t*0.006);}
   function near(p){if(!lastP||lastP.basis!==p.basis||lastP.caseMode!==p.caseMode||lastP.caseShock!==p.caseShock||lastP.caseSrc!==p.caseSrc||JSON.stringify(lastP.small||0)!==JSON.stringify(p.small||0)||JSON.stringify(lastP.locks||{})!==JSON.stringify(p.locks||{})||JSON.stringify(lastP.frozen||{})!==JSON.stringify(p.frozen||{})||JSON.stringify([lastP.macMin,lastP.macMax])!==JSON.stringify([p.macMin,p.macMax]))return false;
     var ch=0;NUM.forEach(function(k){if(lastP[k]!==p[k])ch++;});return ch<=2;}
@@ -559,7 +633,7 @@ function makeSession(U,post){var gen=0,last=null,lastP=null,inc=null;
   /* Frontier: best net alpha at each tracking-error limit, every other limit unchanged. Without a minimum trade size each
      point is the exact optimum. With one, each point re-sizes and prunes the trades of the current answer's tradable set. */
   function sweep(id,p,o){var r0=o.r,pts=[{te:p.te,net:r0.m.net,ach:r0.m.te,ok:true}],mo=minOn(p),here={lockP:o.lockP,neutral:o.neutral};
-    var up=GRID.filter(function(t){return t>p.te;}),dn=GRID.filter(function(t){return t<p.te;}).reverse();
+    var GR=p.grid||GRID,up=GR.filter(function(t){return t>p.te;}),dn=GR.filter(function(t){return t<p.te;}).reverse();
     var flat=r0.m.te<p.te-tolOf(p.te)?{net:r0.m.net,ach:r0.m.te}:null,dead=false,wu=o.sol,wd=o.sol,turn=0,hi=r0.m.net;
     function point(t,warm){var f;
       if(mo){var p2={},x;for(x in p)p2[x]=p[x];p2.te=t;var b=solvePruned(U,p2,null,{init:here}).r;
@@ -582,4 +656,4 @@ function makeSession(U,post){var gen=0,last=null,lastP=null,inc=null;
 
 var DEFAULTS={te:100,betaMin:0.95,betaMax:1.10,country:3,region:6,quality:8,sector:10,cashMin:0.5,cashMax:5,turnover:20,bull:-50,bear:-50,name:50,cost:30,basis:'mv',
   sofr:3.9,nav:5000,minCT:5,minUSD:10,caseMode:'missing',caseK:2,caseShock:'std',casePct:95,caseSrc:'own',small:{on:false,val:0.25,unit:'mv'},macMin:[-100,-100,-100,-100,-100,-100,-100],macMax:[100,100,100,100,100,100,100]};
-if(typeof module!=='undefined')module.exports={countries:function(){return CTRY;},universeFromData:universeFromData,exportData:exportData,macm:function(){return MACM;},shocks:shocks,invNorm:invNorm,buildUniverse:buildUniverse,cases:cases,mapBonds:mapBonds,checkMin:checkMin,solvePruned:solvePruned,solveMin:solveMin,DURB:DURB,solve:solve,prepare:prepare,admm:admm,finish:finish,metrics:metrics,makeSession:makeSession,DEFAULTS:DEFAULTS,CTRY:CTRY,REG:REG,QUAL:QUAL,SEC:SEC,GRID:GRID};
+if(typeof module!=='undefined')module.exports={portU:portU,netOf:netOf,netBonds:netBonds,portParams:portParams,demoPorts:demoPorts,filePorts:filePorts,makeMulti:makeMulti,countries:function(){return CTRY;},universeFromData:universeFromData,exportData:exportData,macm:function(){return MACM;},shocks:shocks,invNorm:invNorm,buildUniverse:buildUniverse,cases:cases,mapBonds:mapBonds,checkMin:checkMin,solvePruned:solvePruned,solveMin:solveMin,DURB:DURB,solve:solve,prepare:prepare,admm:admm,finish:finish,metrics:metrics,makeSession:makeSession,DEFAULTS:DEFAULTS,CTRY:CTRY,REG:REG,QUAL:QUAL,SEC:SEC,GRID:GRID};

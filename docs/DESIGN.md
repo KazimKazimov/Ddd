@@ -24,6 +24,29 @@ It is subject to these limits:
 | Macro factors | Alpha for a +1 std move in each factor stays between a minimum and a maximum. |
 | Overrides | Hold (keep today's weight) and Exclude (sell whole), for buckets and for single bonds. |
 
+## 1b. Three kinds of portfolio
+
+The same universe can be run as three kinds of portfolio (`portU()`):
+
+| Kind | Measured against | "Alpha" means | "Tracking error" means | Positions |
+|---|---|---|---|---|
+| `index` | The index | Return over the index | Active risk | Long only |
+| `long` | Cash | Return over SOFR | Total volatility | Long only |
+| `hedge` | Cash | Return over SOFR, after funding | Total volatility | Long and short, gross ≤ 100% |
+
+**Absolute return.** An absolute-return portfolio is solved as if its benchmark were 100% cash: index weights are zero. The index is kept only for beta and for the DTS scale. Position limits then cap holdings rather than over- and underweights.
+
+**Hedge fund.** Each bucket is split into a long instrument and a short instrument, and the book is solved as a long-only book over both:
+
+- A long position is financed at SOFR + spread, so the long instrument returns r − spread.
+- A short position earns SOFR − spread, so the short instrument returns 2·SOFR − spread − r. Its DTS, beta, macro sensitivities and scenario moves are the mirror of the long's.
+- Capital earns SOFR. Total return over SOFR is therefore Σ w·(r − SOFR) − spread × gross.
+- Gross leverage is the instruments' total weight, so the cash limit enforces gross ≤ 100%.
+- Net exposure (longs − shorts) has its own band, and a country gross limit (longs + shorts per country) stops large offsetting pairs.
+- Trading cost applies to every instrument trade, so flipping a position from long to short pays for both legs.
+
+The result is netted back onto the original buckets and bonds (`netOf()`, `netBonds()`). `makeMulti()` keeps one solver session per portfolio; the hedge fund's session is rebuilt when SOFR or the funding spread changes, because both are built into its instruments.
+
 ## 2. The risk model
 
 - **Spread return.** A bucket's return from spreads is −DTS × (relative spread change).

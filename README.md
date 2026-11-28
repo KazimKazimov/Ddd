@@ -4,6 +4,8 @@ A portfolio optimization tool for an emerging-market hard-currency bond portfoli
 
 It is one web page. The optimizer runs in the browser, so there is nothing to install to use it.
 
+It handles three kinds of portfolio and switches between them: a fund managed against the index, a long-only absolute-return fund, and a long/short hedge fund with gross leverage capped at 100% and funding at SOFR ± a spread.
+
 **Status:** working prototype. It ships with a synthetic universe (60 countries, 110 buckets, 342 bonds). The next step is to run it on real data: see [Running on real data](#running-on-real-data).
 
 ## Open it
